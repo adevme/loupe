@@ -22,7 +22,7 @@ const METER_NANOSECONDS_A_FRAME: f64 = 18.0;
 const READING_BACK_NANOSECONDS_A_FRAME: f64 = 3.0;
 const RENDER_NANOSECONDS_A_UNIT: f64 = 1.0;
 const PLUGIN_SLOT_UNITS: f32 = 8.0;
-const FRAMES_BEFORE_TIMING_THE_RENDER: Frames = BLOCK as Frames * 4;
+const FRAMES_BEFORE_TIMING_A_STAGE: Frames = BLOCK as Frames * 4;
 const TIMING_VARIABLE: &str = "LOUPE_EXPORT_TIMING";
 const TIMING_FILE: &str = "timing.txt";
 
@@ -147,8 +147,8 @@ pub(crate) struct Stage {
 }
 
 impl Stage {
-    fn nanoseconds(&self, frames: Frames, nanoseconds_a_unit: f64) -> f64 {
-        frames as f64 * (self.other_nanoseconds_a_frame + self.render_units as f64 * nanoseconds_a_unit)
+    fn nanoseconds(&self, frames: Frames, nanoseconds_a_unit: f64, other_pace: f64) -> f64 {
+        frames as f64 * (self.other_nanoseconds_a_frame * other_pace + self.render_units as f64 * nanoseconds_a_unit)
     }
 }
 
@@ -311,12 +311,15 @@ impl Timing {
 
 pub(crate) struct Pacer<'a> {
     report: &'a dyn Fn(Going) -> bool,
+    clock: &'a dyn Fn() -> Instant,
     stages: Vec<Stage>,
     at: usize,
     done: Frames,
     stages_before: f64,
     stage_begun: Instant,
+    rendering: f64,
     nanoseconds_a_unit: f64,
+    other_pace: f64,
     highest: f32,
     stopped: bool,
     timing: Timing,
@@ -324,18 +327,29 @@ pub(crate) struct Pacer<'a> {
 
 impl<'a> Pacer<'a> {
     pub fn new(report: &'a dyn Fn(Going) -> bool, stages: Vec<Stage>) -> Self {
+        Self::timed_by(report, stages, &Instant::now)
+    }
+
+    pub fn timed_by(report: &'a dyn Fn(Going) -> bool, stages: Vec<Stage>, clock: &'a dyn Fn() -> Instant) -> Self {
         Self {
             report,
+            clock,
             stages,
             at: 0,
             done: 0,
             stages_before: 0.0,
-            stage_begun: Instant::now(),
+            stage_begun: clock(),
+            rendering: 0.0,
             nanoseconds_a_unit: RENDER_NANOSECONDS_A_UNIT,
+            other_pace: 1.0,
             highest: 0.0,
             stopped: false,
             timing: Timing::new(),
         }
+    }
+
+    pub fn now(&self) -> Instant {
+        (self.clock)()
     }
 
     pub fn timing_wanted(&self) -> bool {
@@ -371,28 +385,43 @@ impl<'a> Pacer<'a> {
     fn left(&self) -> f64 {
         let mut left = 0.0;
         if let Some(stage) = self.stages.get(self.at) {
-            left += stage.nanoseconds(stage.frames.saturating_sub(self.done), self.nanoseconds_a_unit);
+            left += stage.nanoseconds(stage.frames.saturating_sub(self.done), self.nanoseconds_a_unit, self.other_pace);
         }
         for stage in self.stages.iter().skip(self.at + 1) {
-            left += stage.nanoseconds(stage.frames, self.nanoseconds_a_unit);
+            left += stage.nanoseconds(stage.frames, self.nanoseconds_a_unit, self.other_pace);
         }
         left
     }
 
-    fn spent(&self) -> f64 {
-        self.stages_before + self.stage_begun.elapsed().as_nanos() as f64
+    fn into_the_stage(&self) -> Duration {
+        self.now().saturating_duration_since(self.stage_begun)
     }
 
-    fn time_the_render(&mut self) {
+    fn stage_timed(&self) -> bool {
+        self.done >= FRAMES_BEFORE_TIMING_A_STAGE
+    }
+
+    fn spent(&self) -> f64 {
+        let this_stage = match self.stages.get(self.at) {
+            Some(stage) if !self.stage_timed() => stage.nanoseconds(self.done, self.nanoseconds_a_unit, self.other_pace),
+            _ => self.into_the_stage().as_nanos() as f64,
+        };
+        self.stages_before + this_stage
+    }
+
+    fn time_the_stage(&mut self) {
         let Some(stage) = self.stages.get(self.at) else { return };
-        if stage.render_units <= 0.0 || self.done < FRAMES_BEFORE_TIMING_THE_RENDER {
+        if !self.stage_timed() {
             return;
         }
-        let apart_from_the_render = self.done as f64 * stage.other_nanoseconds_a_frame;
-        let seen = (self.stage_begun.elapsed().as_nanos() as f64 - apart_from_the_render)
-            / (self.done as f64 * stage.render_units as f64);
-        if seen.is_finite() && seen > 0.0 {
-            self.nanoseconds_a_unit = seen;
+        let done = self.done as f64;
+        let figured = done * stage.other_nanoseconds_a_frame;
+        let apart_from_the_render = self.into_the_stage().as_nanos() as f64 - self.rendering;
+        if figured > 0.0 && apart_from_the_render > 0.0 {
+            self.other_pace = apart_from_the_render / figured;
+        }
+        if stage.render_units > 0.0 && self.rendering > 0.0 {
+            self.nanoseconds_a_unit = self.rendering / (done * stage.render_units as f64);
         }
     }
 
@@ -405,9 +434,10 @@ impl<'a> Pacer<'a> {
         self.stopped |= !(self.report)(Going { done: self.highest, left: Duration::from_nanos(left.max(0.0) as u64) });
     }
 
-    pub fn wrote(&mut self, frames: Frames) {
+    pub fn wrote(&mut self, frames: Frames, rendering: Duration) {
         self.done += frames;
-        self.time_the_render();
+        self.rendering += rendering.as_nanos() as f64;
+        self.time_the_stage();
         self.tell();
     }
 
@@ -416,14 +446,15 @@ impl<'a> Pacer<'a> {
     }
 
     pub fn finished_a_stage(&mut self) {
-        let taken = self.stage_begun.elapsed();
+        let taken = self.into_the_stage();
         if self.timing.wanted {
             let what = self.stages.get(self.at).map_or("the rest", |stage| stage.what);
             self.timing.ran.push(Ran { what, frames: self.done, taken });
         }
         self.stages_before += taken.as_nanos() as f64;
-        self.stage_begun = Instant::now();
+        self.stage_begun = self.now();
         self.done = 0;
+        self.rendering = 0.0;
         self.at += 1;
         self.tell();
     }
@@ -437,7 +468,17 @@ pub fn export_through(
     project: &Project,
     plan: &ExportPlan,
     progress: &dyn Fn(Going) -> bool,
+    chains: Option<&mut (dyn crate::render::Chains + '_)>,
+) -> Result<Option<String>, String> {
+    export_timed_by(project, plan, progress, chains, &Instant::now)
+}
+
+fn export_timed_by(
+    project: &Project,
+    plan: &ExportPlan,
+    progress: &dyn Fn(Going) -> bool,
     mut chains: Option<&mut (dyn crate::render::Chains + '_)>,
+    clock: &dyn Fn() -> Instant,
 ) -> Result<Option<String>, String> {
     let (from, to) = plan.range.unwrap_or((0, project.length()));
     if to <= from {
@@ -451,7 +492,7 @@ pub fn export_through(
     let measuring = plan.normalise != Normalise::Off;
     let span = to - from;
     let in_memory = span <= MOST_HELD_FRAMES;
-    let mut pacer = Pacer::new(progress, stages_of(project, plan, span, &stems, in_memory));
+    let mut pacer = Pacer::timed_by(progress, stages_of(project, plan, span, &stems, in_memory), clock);
 
     let extension = plan.format.extension();
     let mix = plan.folder.join(format!("{}.{extension}", plan.name));
@@ -637,6 +678,7 @@ fn render_into(
     let mut held_quiet: Vec<[f32; 2]> = Vec::new();
     let longest_tail = MOST_TAIL_SECONDS * project.rate as Frames;
     let quiet_enough = (project.rate as usize).max(1);
+    let mut rendering_untold = Duration::ZERO;
     loop {
         let ringing = written >= reach.frames;
         if ringing && (!reach.rings_out || written + held_quiet.len() as Frames >= reach.frames + longest_tail) {
@@ -646,10 +688,11 @@ fn render_into(
             true => most,
             false => most.min((reach.frames - written) as usize + skip),
         };
-        let began = Instant::now();
+        let began = pacer.now();
         crate::render::render_through(project, pos, &mut block[..count], &mut spare, chains.as_deref_mut());
+        let taken = pacer.now().saturating_duration_since(began);
+        rendering_untold += taken;
         if pacer.timing_wanted() {
-            let taken = began.elapsed();
             let plugins = chains.as_deref().map_or(0, |racks| racks.plugin_spending().nanoseconds);
             pacer.spent_rendering(taken, plugins);
         }
@@ -671,13 +714,13 @@ fn render_into(
             if !held_quiet.is_empty() {
                 take(&mut held_quiet, &spare)?;
                 written += held_quiet.len() as Frames;
-                pacer.wrote(held_quiet.len() as Frames);
+                pacer.wrote(held_quiet.len() as Frames, std::mem::take(&mut rendering_untold));
                 held_quiet.clear();
             }
         }
         take(kept, &spare)?;
         written += kept.len() as Frames;
-        pacer.wrote(kept.len() as Frames);
+        pacer.wrote(kept.len() as Frames, std::mem::take(&mut rendering_untold));
         if pacer.stopped() {
             return Err(io::Error::other(STOPPED));
         }
@@ -848,7 +891,7 @@ fn write_mixdown(
                 let went = writer.push(&block[..part.len()]);
                 encoding += began.elapsed();
                 went?;
-                pacer.wrote(part.len() as Frames);
+                pacer.wrote(part.len() as Frames, Duration::ZERO);
                 if pacer.stopped() {
                     return Err(io::Error::other(STOPPED));
                 }
@@ -878,7 +921,7 @@ fn write_mixdown(
                 encoding += began.elapsed();
                 went?;
                 left -= count as Frames;
-                pacer.wrote(count as Frames);
+                pacer.wrote(count as Frames, Duration::ZERO);
                 if pacer.stopped() {
                     return Err(io::Error::other(STOPPED));
                 }
@@ -1233,7 +1276,7 @@ mod tests {
     }
 
     fn shares(stages: &[Stage], nanoseconds_a_unit: f64) -> Vec<f64> {
-        let each: Vec<f64> = stages.iter().map(|stage| stage.nanoseconds(stage.frames, nanoseconds_a_unit)).collect();
+        let each: Vec<f64> = stages.iter().map(|stage| stage.nanoseconds(stage.frames, nanoseconds_a_unit, 1.0)).collect();
         let whole: f64 = each.iter().sum();
         each.into_iter().map(|part| part / whole).collect()
     }
@@ -1287,13 +1330,39 @@ mod tests {
         assert!(render_units(&project) > bare, "a plugin is work the bar should know about");
     }
 
+    #[cfg(target_os = "linux")]
+    fn worked_on_this_thread() -> Duration {
+        use std::os::raw::{c_int, c_long};
+        #[repr(C)]
+        struct Timespec {
+            seconds: c_long,
+            nanoseconds: c_long,
+        }
+        extern "C" {
+            fn clock_gettime(clock: c_int, now: *mut Timespec) -> c_int;
+        }
+        const THIS_THREADS_CPU_TIME: c_int = 3;
+        let mut now = Timespec { seconds: 0, nanoseconds: 0 };
+        assert_eq!(unsafe { clock_gettime(THIS_THREADS_CPU_TIME, &mut now) }, 0);
+        Duration::new(now.seconds as u64, now.nanoseconds as u32)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn worked_on_this_thread() -> Duration {
+        static SINCE: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        SINCE.get_or_init(Instant::now).elapsed()
+    }
+
     #[test]
     fn the_bar_does_not_leap_through_the_cheap_half_of_a_normalised_export() {
         let project = tone_song(0.05, 4);
         let folder = scratch("pace");
         let plan = ExportPlan { format: Format::Mp3Cbr320, normalise: Normalise::Loudness(-14.0), ..plan_for(&folder) };
         let seen = std::cell::RefCell::new(Vec::new());
-        export(&project, &plan, &|going| { seen.borrow_mut().push(going.done); true }).unwrap();
+        let began = Instant::now();
+        let worked_before = worked_on_this_thread();
+        let only_while_working = || began + worked_on_this_thread().saturating_sub(worked_before);
+        export_timed_by(&project, &plan, &|going| { seen.borrow_mut().push(going.done); true }, None, &only_while_working).unwrap();
         let seen = seen.into_inner();
         let rendered = project.length() as usize / BLOCK;
         let after_the_render = seen[rendered.saturating_sub(1)];
@@ -1325,7 +1394,7 @@ mod tests {
             at_once: 2,
             late_replies: 0,
         });
-        pacer.wrote(span);
+        pacer.wrote(span, Duration::ZERO);
         pacer.finished_a_stage();
         let told = pacer.summary(&project, span, project.rate);
         assert!(told.contains("plugins         0.130 s"), "{told}");
