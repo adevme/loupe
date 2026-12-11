@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -9,6 +9,7 @@ use loupe_plugins::rack::{let_them_go, Fallen, Rack, Wanted};
 use loupe_plugins::sandbox::host_beside_us;
 use loupe_plugins::wire::Region;
 use loupe_stock::{Findings, History, Readings, Scopes, Spectra, Tuning};
+use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 #[derive(Clone, Default)]
 pub struct Peek {
@@ -133,11 +134,56 @@ pub struct Fell {
     pub why: String,
 }
 
-pub type Falls = Arc<Mutex<Vec<Fell>>>;
+const FALLS_HELD: usize = 64;
 
-fn tell_falls(falls: &Falls, fallen: Vec<Fallen>, spot: impl Fn(usize) -> Spot) {
-    let Ok(mut held) = falls.lock() else { return };
-    held.extend(fallen.into_iter().map(|fell| Fell { spot: spot(fell.slot), name: fell.name, why: fell.why }));
+type Notice = (Spot, Fallen);
+
+#[derive(Clone, Default)]
+pub struct Falls {
+    heard: Arc<Mutex<Vec<Consumer<Notice>>>>,
+}
+
+impl Falls {
+    fn mouth(&self) -> Producer<Notice> {
+        let (mouth, ear) = RingBuffer::new(FALLS_HELD);
+        if let Ok(mut heard) = self.heard.lock() {
+            heard.push(ear);
+        }
+        mouth
+    }
+
+    pub fn take(&self) -> Vec<Fell> {
+        let mut fresh = Vec::new();
+        let Ok(mut heard) = self.heard.try_lock() else { return fresh };
+        for ear in heard.iter_mut() {
+            while let Ok((spot, mut fallen)) = ear.pop() {
+                fallen.put_down();
+                if fallen.crashed {
+                    fresh.push(Fell { spot, name: fallen.name, why: fallen.why });
+                }
+            }
+        }
+        heard.retain(|ear| !nobody_left_to_tell(ear));
+        fresh
+    }
+}
+
+fn nobody_left_to_tell(ear: &Consumer<Notice>) -> bool {
+    if !ear.is_abandoned() {
+        return false;
+    }
+    fence(Ordering::Acquire);
+    ear.is_empty()
+}
+
+fn tell_falls(mouth: &mut Producer<Notice>, rack: &mut Rack, spot: impl Fn(usize) -> Spot) {
+    if !rack.has_fallen() {
+        return;
+    }
+    rack.hand_on_fallen(|fallen| match mouth.push((spot(fallen.slot), fallen)) {
+        Ok(()) => Ok(()),
+        Err(PushError::Full((_, kept))) => Err(kept),
+    });
 }
 
 fn all_at_once<Of: Copy + Send>(racks: Vec<(Of, &mut Rack)>) -> Vec<(Of, usize, Vec<u8>)> {
@@ -181,7 +227,7 @@ pub struct Racks {
     scratch: Vec<[f32; 2]>,
     peeks: Peeks,
     off: PluginsOff,
-    falls: Falls,
+    mouth: Producer<Notice>,
     said_held_back: usize,
     off_the_audio_thread: bool,
     own_ceiling: Option<std::sync::Arc<loupe_plugins::ceiling::Ceiling>>,
@@ -195,7 +241,7 @@ type RunRack = fn(&mut Rack, &mut Vec<[f32; 2]>, &[[f32; 2]]);
 
 impl Racks {
     fn through_track(&mut self, track: TrackId, audio: &mut [[f32; 2]], side: &[[f32; 2]], run: RunRack) {
-        let Self { chains, scratch, falls, spent_in_plugins, .. } = self;
+        let Self { chains, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = chains.get_mut(&track) else { return };
         if rack.is_empty() {
             return;
@@ -206,7 +252,7 @@ impl Racks {
         run(rack, scratch, side);
         note_plugin_time(spent_in_plugins, began);
         if rack.has_fallen() {
-            tell_falls(falls, rack.take_fallen(), |slot| Spot::Track(track, slot));
+            tell_falls(mouth, rack, |slot| Spot::Track(track, slot));
         }
         let shared = scratch.len().min(audio.len());
         audio[..shared].copy_from_slice(&scratch[..shared]);
@@ -224,7 +270,7 @@ impl Racks {
             scratch: Vec::new(),
             peeks,
             off,
-            falls,
+            mouth: falls.mouth(),
             said_held_back: 0,
             off_the_audio_thread: false,
             own_ceiling: None,
@@ -282,7 +328,15 @@ impl Racks {
     }
 
     fn run_a_whole_wave(&mut self, jobs: &mut [loupe_engine::Job<'_>]) {
-        let Self { chains, falls, crew, waves, tracks_in_waves, .. } = self;
+        self.send_the_wave_round(jobs);
+        let Self { chains, mouth, .. } = self;
+        for (id, rack) in chains.iter_mut() {
+            tell_falls(mouth, rack, |slot| Spot::Track(*id, slot));
+        }
+    }
+
+    fn send_the_wave_round(&mut self, jobs: &mut [loupe_engine::Job<'_>]) {
+        let Self { chains, crew, waves, tracks_in_waves, .. } = self;
         let mut spare: Vec<&mut loupe_engine::Job<'_>> = jobs.iter_mut().collect();
         let mut pairs: Vec<(&mut Rack, &mut loupe_engine::Job<'_>)> = Vec::with_capacity(spare.len());
         for (id, rack) in chains.iter_mut() {
@@ -297,14 +351,13 @@ impl Racks {
         tracks_in_waves.fetch_add(pairs.len() as u64, Ordering::Relaxed);
         if pairs.len() < 2 {
             for (rack, job) in pairs {
-                run_one(rack, job, falls);
+                run_one(rack, job);
             }
             return;
         }
         let clock = Instant::now();
-        let falls: &Falls = falls;
         let batch: Vec<Box<dyn FnMut() + Send + '_>> =
-            pairs.into_iter().map(|(rack, job)| Box::new(move || run_one(rack, job, falls)) as Box<dyn FnMut() + Send + '_>).collect();
+            pairs.into_iter().map(|(rack, job)| Box::new(move || run_one(rack, job)) as Box<dyn FnMut() + Send + '_>).collect();
         crew.run_all(batch);
         WAVES_SCOPED.fetch_add(1, Ordering::Relaxed);
         WAVE_SCOPE_NANOS.fetch_add(clock.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -445,19 +498,19 @@ impl Racks {
     fn gather(&mut self) {
         for (id, rack) in self.chains.iter_mut() {
             if rack.has_fallen() {
-                tell_falls(&self.falls, rack.take_fallen(), |slot| Spot::Track(*id, slot));
+                tell_falls(&mut self.mouth, rack, |slot| Spot::Track(*id, slot));
             }
         }
         for (id, rack) in self.clips.iter_mut() {
             if rack.has_fallen() {
-                tell_falls(&self.falls, rack.take_fallen(), |slot| Spot::Clip(*id, slot));
+                tell_falls(&mut self.mouth, rack, |slot| Spot::Clip(*id, slot));
             }
         }
         if let Some(rack) = self.master.as_mut().filter(|rack| rack.has_fallen()) {
-            tell_falls(&self.falls, rack.take_fallen(), Spot::Master);
+            tell_falls(&mut self.mouth, rack, Spot::Master);
         }
         if let Some(rack) = self.monitor.as_mut().filter(|rack| rack.has_fallen()) {
-            tell_falls(&self.falls, rack.take_fallen(), Spot::Monitor);
+            tell_falls(&mut self.mouth, rack, Spot::Monitor);
         }
     }
 
@@ -701,7 +754,7 @@ impl Chains for Racks {
     }
 
     fn process_clip(&mut self, clip: ClipId, audio: &mut [[f32; 2]]) {
-        let Self { clips, scratch, falls, spent_in_plugins, .. } = self;
+        let Self { clips, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = clips.get_mut(&clip) else { return };
         if rack.is_empty() {
             return;
@@ -712,7 +765,7 @@ impl Chains for Racks {
         rack.process(scratch);
         note_plugin_time(spent_in_plugins, began);
         if rack.has_fallen() {
-            tell_falls(falls, rack.take_fallen(), |slot| Spot::Clip(clip, slot));
+            tell_falls(mouth, rack, |slot| Spot::Clip(clip, slot));
         }
         let shared = scratch.len().min(audio.len());
         audio[..shared].copy_from_slice(&scratch[..shared]);
@@ -858,7 +911,7 @@ impl Chains for Racks {
     }
 
     fn process_takes(&mut self, track: TrackId, audio: &mut [[f32; 2]]) {
-        let Self { chains, scratch, falls, spent_in_plugins, .. } = self;
+        let Self { chains, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = chains.get_mut(&track) else { return };
         if !rack.has_takes() {
             return;
@@ -869,14 +922,14 @@ impl Chains for Racks {
         rack.hear_takes(scratch);
         note_plugin_time(spent_in_plugins, began);
         if rack.has_fallen() {
-            tell_falls(falls, rack.take_fallen(), |slot| Spot::Track(track, slot));
+            tell_falls(mouth, rack, |slot| Spot::Track(track, slot));
         }
         let shared = scratch.len().min(audio.len());
         audio[..shared].copy_from_slice(&scratch[..shared]);
     }
 
     fn process_monitor(&mut self, audio: &mut [[f32; 2]]) {
-        let Self { monitor, scratch, falls, spent_in_plugins, .. } = self;
+        let Self { monitor, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = monitor.as_mut() else { return };
         if rack.is_empty() {
             return;
@@ -887,7 +940,7 @@ impl Chains for Racks {
         rack.hear_with(scratch, &[]);
         note_plugin_time(spent_in_plugins, began);
         if rack.has_fallen() {
-            tell_falls(falls, rack.take_fallen(), Spot::Monitor);
+            tell_falls(mouth, rack, Spot::Monitor);
         }
         let shared = scratch.len().min(audio.len());
         audio[..shared].copy_from_slice(&scratch[..shared]);
@@ -916,7 +969,7 @@ impl Chains for Racks {
     }
 
     fn process_master(&mut self, audio: &mut [[f32; 2]]) {
-        let Self { master, scratch, falls, spent_in_plugins, .. } = self;
+        let Self { master, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = master.as_mut() else { return };
         if rack.is_empty() {
             return;
@@ -927,7 +980,7 @@ impl Chains for Racks {
         rack.process(scratch);
         note_plugin_time(spent_in_plugins, began);
         if rack.has_fallen() {
-            tell_falls(falls, rack.take_fallen(), Spot::Master);
+            tell_falls(mouth, rack, Spot::Master);
         }
         let shared = scratch.len().min(audio.len());
         audio[..shared].copy_from_slice(&scratch[..shared]);
@@ -952,13 +1005,9 @@ fn note_plugin_time(spent: &AtomicU64, began: std::time::Instant) {
     spent.fetch_add(began.elapsed().as_nanos() as u64, Ordering::Relaxed);
 }
 
-fn run_one(rack: &mut Rack, job: &mut loupe_engine::Job<'_>, falls: &Falls) {
+fn run_one(rack: &mut Rack, job: &mut loupe_engine::Job<'_>) {
     let mut held: Vec<[f32; 2]> = job.audio.to_vec();
     rack.process_with(&mut held, job.side);
-    if rack.has_fallen() {
-        let track = job.track;
-        tell_falls(falls, rack.take_fallen(), |slot| Spot::Track(track, slot));
-    }
     let shared = held.len().min(job.audio.len());
     job.audio[..shared].copy_from_slice(&held[..shared]);
 }

@@ -48,10 +48,7 @@ impl App {
     }
 
     pub(crate) fn take_falls(&mut self) {
-        let fresh: Vec<Fell> = match self.falls.try_lock() {
-            Ok(mut held) if !held.is_empty() => held.drain(..).collect(),
-            _ => Vec::new(),
-        };
+        let fresh: Vec<Fell> = self.falls.take();
         for fell in fresh {
             if !self.fell_named.insert(fell.name.clone()) {
                 continue;
