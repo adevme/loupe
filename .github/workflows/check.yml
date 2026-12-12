@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  platform:
     strategy:
       fail-fast: false
       matrix:
@@ -21,3 +21,13 @@ jobs:
       - run: cargo test --workspace
       - run: cargo build --release --workspace
         if: runner.os == 'Linux'
+
+  test:
+    needs: platform
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all platforms to pass
+        env:
+          PLATFORM_RESULT: ${{ needs.platform.result }}
+        run: test "$PLATFORM_RESULT" = success
