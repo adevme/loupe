@@ -21,6 +21,7 @@ const SHORTEST_SPAN_SECONDS: f64 = 30.0;
 const ADD_ROW_H: f32 = 40.0;
 const MIN_GRID_PX: f64 = 14.0;
 const DRAG_THRESHOLD: f32 = 4.0;
+const MARQUEE_EDGE: f32 = 28.0;
 const RESIZE_GRIP: f32 = 5.0;
 const ROOMY_HEADER_H: f32 = 72.0;
 const ARM_BUTTON: f32 = 22.0;
@@ -52,7 +53,7 @@ const TOOLS_LEFT: f32 = 12.0;
 const EDGE_GRIP: f32 = 6.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const MIN_CLIP_PX_FOR_EDGES: f32 = 20.0;
-const SHORTEST_CLIP: Frames = 16;
+pub(crate) const SHORTEST_CLIP: Frames = 16;
 const HANDLE_REACH: f32 = 10.0;
 const GAIN_HANDLE_INSET: f32 = 7.0;
 const MIN_CLIP_PX_FOR_HANDLES: f32 = 36.0;
@@ -166,13 +167,15 @@ pub struct Interaction {
 enum Drag {
     Range { anchor: Frames, origin: Point, moving: bool },
     Clip { id: ClipId, grab: f64, origin: Point, moving: bool },
-    Comp { clip: ClipId, track: TrackId, take: usize, from: Frames, to: Frames, band: (f32, f32) },
+    Comp { clip: ClipId, track: TrackId, take: usize, from: Frames, to: Frames, band: (f32, f32), origin: Point, moving: bool },
     SlideTake { clip: ClipId, grab: f64, from: i64, length: i64 },
     Resize { track: TrackId, top: f32 },
     LaneResize { target: loupe_engine::Target, top: f32 },
     Reorder { track: TrackId, from: Point, at: Option<usize> },
     Scroll { grab_x: f32, span: f64 },
     Slice { from: Point, to: Point },
+    // `from.y` is measured down the whole song, not the screen, so the box keeps
+    // its corner while the view scrolls under it.
     Marquee { from: Point, to: Point },
     Trim { clip: ClipId, edge: Edge },
     Stretch { clip: ClipId, edge: Edge },
@@ -455,15 +458,17 @@ impl Timeline<'_> {
         let (left, right) = (from.x.min(to.x), from.x.max(to.x));
         let (top, bottom) = (from.y.min(to.y), from.y.max(to.y));
         let mut inside = Vec::new();
+        let pad = self.palette.clip_padding;
+        let crosses = |row_top: f32, tall: f32| row_top + tall - pad >= top && row_top + pad <= bottom;
         for (i, track) in self.project.tracks.iter().enumerate() {
-            let lane_top = self.track_top(i) + self.palette.clip_padding;
-            let lane_bottom = self.track_top(i) + self.height_of(track) - self.palette.clip_padding;
-            if lane_bottom < top || lane_top > bottom {
-                continue;
-            }
+            let main_top = self.track_top(i);
+            let main_tall = self.clips_height(track);
+            let lanes = self.take_lanes(track);
             for clip in &track.clips {
+                let in_main = (clip.lane.is_none() || clip.lane_on) && crosses(main_top, main_tall);
+                let in_lane = clip.lane.is_some_and(|take| take < lanes && crosses(self.take_lane_top(i, take), self.take_tall(track)));
                 let touches = self.x_of(clip.start as f64) <= right && self.x_of(clip.end() as f64) >= left;
-                if touches {
+                if touches && (in_main || in_lane) {
                     inside.push(clip.id);
                 }
             }
@@ -768,7 +773,7 @@ impl Timeline<'_> {
         let Some(shape) = self.clip_box(clip) else {
             return Vec::new();
         };
-        if self.selected != Some(clip.id)
+        if !self.selection.contains(&clip.id)
             || shape.right - shape.left < MIN_CLIP_PX_FOR_HANDLES
             || shape.wave_height() < 20.0
         {
@@ -886,19 +891,31 @@ impl Timeline<'_> {
         if self.hidden(track) {
             return Vec::new();
         }
-        let mut folders: Vec<&Clip> = track.clips.iter().filter(|clip| clip.lane.is_some() && !clip.is_notes()).collect();
-        folders.sort_by_key(|clip| clip.start);
-        let mut runs: Vec<(Frames, Frames, Vec<usize>)> = Vec::new();
-        for clip in folders {
+        // One badge per place takes were recorded: takes that start within two
+        // seconds of each other belong together, even when a long take runs on
+        // into the next spot. Overlap alone used to file a later spot's takes
+        // under the earlier badge, so they looked lost.
+        let mut spans: Vec<(usize, Frames, Frames)> = Vec::new();
+        for clip in track.clips.iter().filter(|clip| clip.lane.is_some() && !clip.is_notes()) {
             let lane = clip.lane.unwrap_or(0);
-            match runs.last_mut() {
-                Some((_, end, lanes)) if clip.start <= *end => {
+            match spans.iter_mut().find(|(found, _, _)| *found == lane) {
+                Some((_, start, end)) => {
+                    *start = (*start).min(clip.start);
                     *end = (*end).max(clip.end());
-                    if !lanes.contains(&lane) {
-                        lanes.push(lane);
-                    }
                 }
-                _ => runs.push((clip.start, clip.end(), vec![lane])),
+                None => spans.push((lane, clip.start, clip.end())),
+            }
+        }
+        spans.sort_by_key(|(_, start, _)| *start);
+        let near = self.project.rate as Frames * 2;
+        let mut runs: Vec<(Frames, Frames, Vec<usize>)> = Vec::new();
+        for (lane, start, end) in spans {
+            match runs.last_mut() {
+                Some((first, last, lanes)) if start - *first < near => {
+                    *last = (*last).max(end);
+                    lanes.push(lane);
+                }
+                _ => runs.push((start, end, vec![lane])),
             }
         }
         let top = self.track_top(index) + self.palette.clip_padding + BADGE_INSET;
@@ -906,7 +923,7 @@ impl Timeline<'_> {
         runs.into_iter()
             .filter_map(|(start, end, lanes)| {
                 let count = lanes.len();
-                let shown = |clip: &&Clip| clip.lane.is_some() && clip.lane_on && clip.start < end && clip.end() > start;
+                let shown = |clip: &&Clip| clip.lane.is_some_and(|lane| lanes.contains(&lane)) && clip.lane_on && clip.start < end && clip.end() > start;
                 let start = track.clips.iter().filter(shown).map(|clip| clip.start).min().unwrap_or(start);
                 let end = track.clips.iter().filter(shown).map(|clip| clip.end()).max().unwrap_or(end);
                 let left = self.x_of(start as f64).max(self.lanes_left());
@@ -991,7 +1008,7 @@ impl Timeline<'_> {
                 return Hit::Folder(&self.project.tracks[i]);
             }
         }
-        if let Some(clip) = self.selected.and_then(|id| self.project.clip(id)) {
+        for clip in self.selection.iter().filter_map(|id| self.project.clip(*id)) {
             let reached = self.grips(clip).into_iter().find(|(_, at)| at.distance(p) <= HANDLE_REACH);
             if let Some((grip, _)) = reached {
                 return Hit::Grip(clip, grip);
@@ -1034,6 +1051,18 @@ impl Timeline<'_> {
         let time = self.view.scroll + anchor / self.view.zoom;
         let zoom = (self.view.zoom * factor).clamp(MIN_ZOOM, View::max_zoom(self.project.rate));
         View { zoom, scroll: self.within_span(time - anchor / zoom, zoom), ..self.view }
+    }
+
+    // Picks what a selection box covers once the view moves to `view`, and moves
+    // it there. `from` is the box corner measured down the whole song.
+    fn marquee_select(&self, from: Point, p: Point, view: View) -> Message {
+        let moved = view.scroll_y - self.view.scroll_y;
+        let corner = Point::new(from.x, from.y - self.view.scroll_y);
+        let picked = Message::SelectMany(self.clips_between(corner, Point::new(p.x, p.y + moved)));
+        match view != self.view {
+            true => Message::Both(Box::new(Message::SetView(view)), Box::new(picked)),
+            false => picked,
+        }
     }
 
     fn scrolled(&self, dx: f32, dy: f32, bounds: Rectangle) -> View {
@@ -1110,7 +1139,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                             return (Captured, Some(Message::ToggleSelect(clip.id)));
                         }
                         Hit::Lane => {
-                            state.drag = Some(Drag::Marquee { from: p, to: p });
+                            state.drag = Some(Drag::Marquee { from: Point::new(p.x, p.y + self.view.scroll_y), to: p });
                             return (Captured, Some(Message::SelectMany(Vec::new())));
                         }
                         _ => {}
@@ -1161,7 +1190,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                         };
                         let band = (self.take_lane_top(index, take), self.take_tall(&self.project.tracks[index]));
                         let at = self.snap(self.frames_at(p.x), free);
-                        state.drag = Some(Drag::Comp { clip: clip.id, track: self.project.tracks[index].id, take, from: at, to: at, band });
+                        state.drag = Some(Drag::Comp { clip: clip.id, track: self.project.tracks[index].id, take, from: at, to: at, band, origin: p, moving: false });
                         Some(Message::Refresh)
                     }
                     (Tool::Comp, Hit::Clip(clip) | Hit::Grip(clip, _)) if clip.lane.is_some() => {
@@ -1252,7 +1281,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                             true => Drag::Stretch { clip: clip.id, edge },
                             false => Drag::Trim { clip: clip.id, edge },
                         });
-                        Some(Message::Select(Some(clip.id)))
+                        (!self.selection.contains(&clip.id)).then_some(Message::Select(Some(clip.id)))
                     }
                     (_, Hit::Clip(clip)) => {
                         state.drag = Some(Drag::Clip {
@@ -1324,7 +1353,13 @@ impl canvas::Program<Message> for Timeline<'_> {
                         let offset = (*from - moved.round() as i64).clamp(0, (*length - 1).max(0));
                         (Captured, Some(Message::SlideTake { clip: *clip, offset }))
                     }
-                    Drag::Comp { to, .. } => {
+                    Drag::Comp { to, origin, moving, .. } => {
+                        // A hand that shakes during a click is still a click: only a real
+                        // swipe comps, otherwise every take gets cut where it landed.
+                        if !*moving && p.distance(*origin) < DRAG_THRESHOLD {
+                            return (Captured, None);
+                        }
+                        *moving = true;
                         *to = self.snap(self.frames_at(p.x), free);
                         (Captured, Some(Message::Refresh))
                     }
@@ -1384,7 +1419,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                             }
                             Grip::Gain => {
                                 let db = (*db_at_grab + travel_up * GAIN_DB_PER_PX).clamp(MIN_GAIN_DB, MAX_GAIN_DB);
-                                Some(Message::ClipGain(db))
+                                Some(Message::ClipGain { clip: clip.id, db })
                             }
                         };
                         (Captured, message)
@@ -1431,7 +1466,18 @@ impl canvas::Program<Message> for Timeline<'_> {
                     }
                     Drag::Marquee { from, to } => {
                         *to = p;
-                        (Captured, Some(Message::SelectMany(self.clips_between(*from, p))))
+                        // Near the top or bottom edge the view scrolls, so a box can reach
+                        // takes below the ones that fit on screen.
+                        let reach = MARQUEE_EDGE;
+                        let dy = if p.y > bounds.height - reach {
+                            (p.y - (bounds.height - reach)).min(reach)
+                        } else if p.y < self.lanes_top() + reach {
+                            -((self.lanes_top() + reach) - p.y).min(reach)
+                        } else {
+                            0.0
+                        };
+                        let view = if dy != 0.0 { self.scrolled(0.0, dy, bounds) } else { self.view };
+                        (Captured, Some(self.marquee_select(*from, p, view)))
                     }
                     Drag::Slice { to, .. } => {
                         *to = p;
@@ -1481,9 +1527,10 @@ impl canvas::Program<Message> for Timeline<'_> {
                     (Captured, Some(Message::MoveTrack { track, to, parent: self.folder_at(to, track) }))
                 }
                 Some(Drag::SlideTake { .. }) => (Captured, Some(Message::Refresh)),
-                Some(Drag::Comp { clip, track, take, from, to, .. }) => {
-                    let message = match from == to {
-                        true => Message::UseTake(clip),
+                Some(Drag::Comp { track, take, from, to, moving, .. }) => {
+                    // A click picks the whole take, so only that take plays and lights up.
+                    let message = match !moving || from == to {
+                        true => Message::UseTakeOnTrack(track, take),
                         false => Message::Comp { track, take, from: from.min(to), to: from.max(to) },
                     };
                     (Captured, Some(message))
@@ -1534,6 +1581,9 @@ impl canvas::Program<Message> for Timeline<'_> {
                 } else {
                     self.scrolled(dx, dy, bounds)
                 };
+                if let Some(Drag::Marquee { from, .. }) = &state.drag {
+                    return (Captured, Some(self.marquee_select(*from, p, view)));
+                }
                 (Captured, (view != self.view).then_some(Message::SetView(view)))
             }
             _ => (Ignored, None),
@@ -1618,6 +1668,7 @@ impl canvas::Program<Message> for Timeline<'_> {
             }
         }
         if let Some(Drag::Marquee { from, to }) = &state.drag {
+            let from = &Point::new(from.x, from.y - self.view.scroll_y);
             let corner = Point::new(from.x.min(to.x).max(self.lanes_left()), from.y.min(to.y).max(self.lanes_top()));
             let reach = from.x.max(to.x).min(self.lanes_right());
             let size = Size::new((reach - corner.x).max(0.0), (from.y.max(to.y) - corner.y).max(0.0));
@@ -3256,7 +3307,7 @@ mod take_folders {
         assert!(matches!(swiped, Some(crate::Message::Comp { track, take: 3, from, to }) if track == vox && from < to), "a swipe on lane 4 did not comp take 4");
         let _ = canvas::Program::update(&timeline, &mut state, press, CANVAS, cursor(LEFT + 60.0));
         let (_, clicked) = canvas::Program::update(&timeline, &mut state, released, CANVAS, cursor(LEFT + 60.0));
-        assert!(matches!(clicked, Some(crate::Message::UseTake(_))), "a click on lane 4 did not pick take 4");
+        assert!(matches!(clicked, Some(crate::Message::UseTakeOnTrack(track, 3)) if track == vox), "a click on lane 4 did not pick take 4");
     }
 
     #[test]
@@ -3348,6 +3399,32 @@ mod take_folders {
     }
 
     #[test]
+    fn takes_recorded_at_a_later_spot_get_their_own_badge_even_when_earlier_takes_run_into_it() {
+        let (mut app, _, _) = a_looped_vocal_and_drums();
+        let Ok(Outcome::Track(vox)) = app.project.apply(Command::AddTrack { name: "Late".into() }) else { panic!() };
+        let index = app.project.tracks.iter().position(|track| track.id == vox).unwrap();
+        let rate = app.project.rate as Frames;
+        let mut lane = 0;
+        let mut add = |app: &mut crate::App, start: Frames, seconds: Frames| {
+            let source = Arc::new(Source::from_frames("take", vec![[0.5, 0.5]; (seconds * rate) as usize]));
+            let Ok(Outcome::Clip(clip)) = app.project.apply(Command::AddClip { track: vox, source, start }) else { panic!() };
+            app.project.apply(Command::SetClipLane { clip, lane: Some(lane), on: lane == 0 }).unwrap();
+            lane += 1;
+        };
+        for _ in 0..3 {
+            add(&mut app, 0, 25);
+        }
+        for _ in 0..4 {
+            add(&mut app, 15 * rate, 8);
+        }
+        app.view.zoom = 20.0;
+        app.view.scroll = 0.0;
+        let timeline = timeline_of(&app);
+        let counts: Vec<usize> = timeline.take_badges(index).iter().map(|(_, count)| *count).collect();
+        assert_eq!(counts, vec![3, 4], "the later takes were filed under the first badge");
+    }
+
+    #[test]
     fn the_takes_pill_follows_the_take_that_is_playing_when_it_moves() {
         let (mut app, vox, _) = a_looped_vocal_and_drums();
         let playing = app.project.track(vox).unwrap().clips.iter().find(|clip| clip.lane_on).unwrap().id;
@@ -3381,6 +3458,43 @@ mod take_folders {
     }
 
 
+
+    #[test]
+    fn a_box_over_one_take_lane_selects_only_that_take() {
+        let (mut app, vox, _) = a_looped_vocal_and_drums();
+        let _ = app.update(crate::Message::ToggleTakes(vox));
+        let lane_number = 1;
+        let y = TOP + TALL + lane_number as f32 * TALL + TALL / 2.0;
+        let timeline = timeline_of(&app);
+        let picked = timeline.clips_between(Point::new(LEFT + 50.0, y - 4.0), Point::new(LEFT + 150.0, y + 4.0));
+        assert!(!picked.is_empty(), "the box picked nothing");
+        let track = app.project.track(vox).unwrap();
+        for id in &picked {
+            let clip = track.clips.iter().find(|clip| clip.id == *id).expect("a clip from another track was picked");
+            assert_eq!(clip.lane, Some(lane_number), "a box over take {} picked a clip from lane {:?}", lane_number + 1, clip.lane);
+        }
+    }
+
+    #[test]
+    fn a_box_dragged_to_the_bottom_edge_scrolls_down_to_the_takes_below() {
+        let (mut app, vox, _) = a_looped_vocal_and_drums();
+        let _ = app.update(crate::Message::ToggleTakes(vox));
+        let timeline = timeline_of(&app);
+        let short = Rectangle { height: TOP + TALL * 2.5, ..CANVAS };
+        assert!(timeline.content_height() > short.height, "the takes fit, nothing to scroll to");
+        let mut state = Interaction { modifiers: keyboard::Modifiers::COMMAND, ..Interaction::default() };
+        let at = |x: f32, y: f32| mouse::Cursor::Available(Point::new(short.x + x, short.y + y));
+        let empty = (CANVAS.width - 10.0, TOP + TALL / 2.0);
+        let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let (_, started) = canvas::Program::update(&timeline, &mut state, press, short, at(empty.0, empty.1));
+        assert!(matches!(started, Some(crate::Message::SelectMany(ref none)) if none.is_empty()), "the box did not start");
+        let bottom = short.height - 2.0;
+        let moved = canvas::Event::Mouse(mouse::Event::CursorMoved { position: Point::new(LEFT + 100.0, bottom) });
+        let (_, message) = canvas::Program::update(&timeline, &mut state, moved, short, at(LEFT + 100.0, bottom));
+        let Some(crate::Message::Both(view, picked)) = message else { panic!("the box at the bottom edge did not scroll: {message:?}") };
+        assert!(matches!(*view, crate::Message::SetView(view) if view.scroll_y > 0.0), "the view did not move down");
+        assert!(matches!(*picked, crate::Message::SelectMany(_)), "the box stopped selecting while it scrolled");
+    }
     #[test]
     fn a_deleted_take_clip_is_a_gap_nothing_can_land_on_and_it_stops_being_selected() {
         let (mut app, vox, _) = a_looped_vocal_and_drums();
