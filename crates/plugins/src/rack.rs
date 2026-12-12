@@ -174,6 +174,16 @@ impl Slot {
         self.built.is_some()
     }
 
+    fn lose_its_host(&mut self, at: usize, why: String, crashed: bool) -> Option<Fallen> {
+        let host = self.host.take();
+        if crashed {
+            self.trouble = Some(why.clone());
+            return Some(Fallen { slot: at, name: self.name.clone(), why, crashed, host });
+        }
+        self.trouble = Some(why);
+        host.map(|host| Fallen { slot: at, name: String::new(), why: String::new(), crashed, host: Some(host) })
+    }
+
     fn settle_in(&mut self, opened: Opened, region: Option<&Region>) {
         self.latency = opened.latency;
         self.ara = opened.ara;
@@ -199,11 +209,20 @@ pub struct Wanted {
     pub record: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
 pub struct Fallen {
     pub slot: usize,
     pub name: String,
     pub why: String,
+    pub crashed: bool,
+    host: Option<Sandbox>,
+}
+
+impl Fallen {
+    pub fn put_down(&mut self) {
+        if let Some(mut host) = self.host.take() {
+            host.put_down();
+        }
+    }
 }
 
 pub struct Opened {
@@ -299,12 +318,24 @@ impl Rack {
         std::mem::take(&mut self.fallen)
     }
 
+    pub fn hand_on_fallen(&mut self, mut give: impl FnMut(Fallen) -> Result<(), Fallen>) {
+        while !self.fallen.is_empty() {
+            let next = self.fallen.remove(0);
+            if let Err(kept) = give(next) {
+                self.fallen.insert(0, kept);
+                return;
+            }
+        }
+    }
+
+    fn room_to_fall(&mut self) {
+        self.fallen.reserve(self.slots.len());
+    }
+
     fn lost_host(&mut self, slot: usize, why: String, fell: bool) {
         let Some(found) = self.slots.get_mut(slot) else { return };
-        found.host = None;
-        found.trouble = Some(why.clone());
-        if fell {
-            self.fallen.push(Fallen { slot, name: found.name.clone(), why });
+        if let Some(fallen) = found.lose_its_host(slot, why, fell) {
+            self.fallen.push(fallen);
         }
     }
 
@@ -361,6 +392,7 @@ impl Rack {
         }
         let trouble = slot.trouble.clone();
         self.slots.push(slot);
+        self.room_to_fall();
         match trouble {
             Some(why) => Err(why),
             None => Ok(self.slots.len() - 1),
@@ -812,10 +844,8 @@ impl Rack {
                 }
                 Err(why) => {
                     let fell = host.gone();
-                    slot.trouble = Some(why.clone());
-                    slot.host = None;
-                    if fell {
-                        self.fallen.push(Fallen { slot: which, name: slot.name.clone(), why });
+                    if let Some(fallen) = slot.lose_its_host(which, why, fell) {
+                        self.fallen.push(fallen);
                     }
                 }
             }
@@ -907,6 +937,7 @@ impl Rack {
             }
         }
         these_can_go(pool);
+        self.room_to_fall();
         self.start_what_there_is_room_to_start();
         troubles
     }
@@ -970,7 +1001,7 @@ impl Rack {
                     slot.trouble = Some(why.clone());
                     slot.coming = None;
                     if fell {
-                        self.fallen.push(Fallen { slot: at, name: slot.name.clone(), why });
+                        self.fallen.push(Fallen { slot: at, name: slot.name.clone(), why, crashed: true, host: None });
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1660,6 +1691,28 @@ mod fallen_tests {
         assert!(!rack.has_fallen());
     }
 
+    fn still_running(pid: u32) -> bool {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
+        let after_the_name = stat.rsplit(')').next().unwrap_or_default();
+        after_the_name.split_whitespace().next() != Some("Z")
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_host_that_falls_is_put_down_by_whoever_takes_the_news_not_by_the_block() {
+        let script = host("left", "read ask\nprintf 'loaded\\t2\\t2\\t0\\n'\nread ask\nprintf 'fell\\t0\\n'\nexec sleep 30\n");
+        let mut rack = Rack::new(script.0.clone(), 48_000, 64);
+        assert!(rack.reconcile(&[wanted("Wobbly Synth")]).is_empty());
+        play_until_settled(&mut rack);
+        let mut fallen = rack.take_fallen();
+        assert_eq!(fallen.len(), 1);
+        assert!(fallen[0].crashed);
+        let pid = fallen[0].host.as_ref().map(Sandbox::pid).expect("the fallen host comes with the news");
+        assert!(still_running(pid), "the block put the host down itself");
+        fallen[0].put_down();
+        assert!(!still_running(pid), "the host outlived being put down");
+    }
+
     #[test]
     fn a_host_that_dies_while_loading_is_named() {
         let script = host("loading", "read ask\nexit 3\n");
@@ -1872,17 +1925,28 @@ mod fallen_tests {
 
     #[test]
     fn a_host_that_catches_up_is_heard_again() {
-        let script = answering_host("catches-up", "0", 0);
+        let script = host(
+            "catches-up",
+            "read ask\nprintf 'loaded\\t2\\t2\\t0\\n'\nlate=0.3\nwhile read ask; do\n  case \"$ask\" in\n    process*) [ \"$late\" = 0 ] || sleep \"$late\"; late=0; head -c 517 > /dev/null; printf 'B\\100\\000\\000\\000'; head -c 512 /dev/zero ;;\n  esac\ndone\n",
+        );
         let mut rack = kept_in_time(&script);
-        let mut answered = 0;
-        for _ in 0..50 {
+        assert!(rack.late_replies() >= 1, "the block the host slept through was not counted late");
+        let mut late = rack.late_replies();
+        let gave_up = std::time::Instant::now();
+        loop {
             let mut audio = vec![[0.5; 2]; 64];
             rack.process(&mut audio);
-            answered += 1;
+            assert!(rack.slots()[0].trouble.is_none(), "{:?}", rack.slots()[0].trouble);
+            if audio != vec![[0.5; 2]; 64] {
+                assert_eq!(audio, vec![[0.0; 2]; 64], "what came back was not the host's answer");
+                break;
+            }
+            late += 1;
+            assert_eq!(rack.late_replies(), late, "a block that came back dry was not counted late");
+            assert!(gave_up.elapsed() < std::time::Duration::from_secs(10), "a host that answers at once was never heard again after one late block");
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(answered, 50);
-        assert!(rack.late_replies() < 50, "a host that answers at once was counted late every time");
-        assert!(rack.slots()[0].trouble.is_none());
+        assert_eq!(rack.late_replies(), late, "the block the host was heard on was counted late");
     }
 
     #[test]
