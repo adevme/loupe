@@ -97,6 +97,8 @@ impl App {
         self.recording = Some(Recording { from: self.playhead, tracks, note_tracks, taped: Vec::new(), counted_in, looping, began: None, punch, retake: false });
         self.engine.now_recording(true);
         self.listen_if_armed();
+        let heard: Vec<TrackId> = self.recording.as_ref().map(|recording| recording.tracks.iter().map(|(track, _)| *track).chain(recording.note_tracks.iter().copied()).collect()).unwrap_or_default();
+        self.happened(crate::scripting::Event::RecordStart { tracks: heard, retake: false });
         Task::none()
     }
 
@@ -118,6 +120,9 @@ impl App {
         let count_in_bars = std::mem::replace(&mut self.count_in_bars, 0);
         tasks.push(self.toggle_recording());
         self.count_in_bars = count_in_bars;
+        if again && self.recording.is_some() {
+            self.note_retake();
+        }
         match &mut self.recording {
             Some(recording) => recording.retake = again,
             None => self.engine.keep_quiet_while_recording(&[], &self.project),
@@ -129,6 +134,7 @@ impl App {
         let Some(recording) = self.recording.take() else {
             return Task::none();
         };
+        self.happened(crate::scripting::Event::RecordStop);
         let stopped_at = self.engine.position();
         self.engine.now_recording(false);
         let heard = self.armed_audio_tracks();
@@ -377,8 +383,10 @@ mod tests {
         let Ok(Outcome::Track(track)) = project.apply(Command::AddTrack { name: "Vox".into() }) else { panic!() };
         let old = crate::takes::lay_take(&mut project, track, Arc::new(Source::from_frames("old", vec![[1.0, 1.0]; 4])), 100, 4, &[0], 0).unwrap();
         let new = crate::takes::lay_take(&mut project, track, Arc::new(Source::from_frames("new", vec![[2.0, 2.0]; 3])), 102, 3, &[0], 0).unwrap();
-        let (old, new) = (project.clip(old).unwrap(), project.clip(new).unwrap());
-        assert_eq!((old.start, old.len, old.lane, old.is_silent()), (100, 4, Some(0), true), "the old take moved or still plays");
+        let (before, new) = (project.clip(old).unwrap(), project.clip(new).unwrap());
+        assert_eq!((before.start, before.len, before.lane, before.is_silent()), (100, 2, Some(0), false), "the part before the recording stopped playing");
+        let under = project.track(track).unwrap().clips.iter().find(|clip| clip.lane == Some(0) && clip.start == 102).unwrap();
+        assert_eq!((under.start, under.len, under.is_silent()), (102, 2, true), "only the part under the new take should become take 1");
         assert_eq!((new.start, new.len, new.lane, new.is_silent()), (102, 3, Some(1), false), "the new take is not where it was recorded");
     }
 
@@ -598,6 +606,35 @@ mod tests {
         std::fs::remove_dir_all(&folder).ok();
     }
 
+
+    #[test]
+    fn recording_over_the_end_of_a_clip_keeps_its_start_playing() {
+        let folder = std::env::temp_dir().join(format!("loupe-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut app = App::bare();
+        let Ok(Outcome::Track(track)) = app.project.apply(Command::AddTrack { name: "Vox".into() }) else { panic!() };
+        let old = a_take(&folder, "old.wav", 200_000);
+        let Ok(Outcome::Clip(_)) = app.project.apply(Command::AddClip { track, source: old, start: 0 }) else { panic!() };
+        app.place_take(150_000, 0, false, None, None, Ok(vec![(track, a_take(&folder, "new.wav", 100_000))]));
+        app.place_take(150_000, 0, true, None, None, Ok(vec![(track, a_take(&folder, "again.wav", 100_000))]));
+        let clips = &app.project.track(track).unwrap().clips;
+        let old: Vec<_> = clips.iter().map(|clip| (clip.source.name.clone(), clip.start, clip.len, clip.lane, clip.muted)).collect();
+        assert_eq!(old, vec![("old".to_string(), 0, 200_000, None, false)], "the audio already there was touched");
+        let takes = app.project.tracks.iter().find(|other| other.name == "Vox takes").expect("the recording did not get its own track");
+        assert_eq!(app.project.tracks.iter().filter(|other| other.name == "Vox takes").count(), 1, "the second recording made another track");
+        assert_eq!(playing_at(&takes.clips, 200_000), vec!["again"], "the newest recording should play on the takes track");
+        assert_eq!(takes.clips.iter().filter(|clip| clip.lane.is_some()).count(), 2, "the two recordings did not stack as takes");
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    fn playing_at(clips: &[loupe_engine::Clip], at: Frames) -> Vec<String> {
+        clips
+            .iter()
+            .filter(|clip| clip.start <= at && clip.end() > at && !clip.is_silent())
+            .map(|clip| clip.source.name.split('.').next().unwrap_or_default().to_string())
+            .collect()
+    }
+
     fn a_take(folder: &Path, name: &str, frames: usize) -> Arc<Source> {
         let file = folder.join(name);
         loupe_engine::write_frames(&file, &vec![[0.5, 0.5]; frames], 48_000).unwrap();
@@ -613,11 +650,11 @@ mod tests {
         app.place_take(0, 0, false, None, None, Ok(vec![(track, a_take(&folder, "one.wav", 480_000))]));
         app.place_take(240_000, 0, false, None, None, Ok(vec![(track, a_take(&folder, "two.wav", 480_000))]));
         let clips = &app.project.track(track).unwrap().clips;
-        assert_eq!(clips.len(), 2);
-        let first = clips.iter().find(|clip| clip.start == 0).unwrap();
-        assert_eq!(first.end(), 480_000, "the old take was cut short");
-        assert!(clips.iter().all(|clip| clip.lane.is_some()), "the new recording did not stack");
-        assert_eq!(clips.iter().filter(|clip| clip.lane_on).count(), 1, "both play");
+        let old: Frames = clips.iter().filter(|clip| clip.source.name.starts_with("one")).map(|clip| clip.len).sum();
+        assert_eq!(old, 480_000, "the old take lost audio");
+        assert_eq!(playing_at(clips, 100_000), vec!["one"], "the part before the new take stopped playing");
+        assert_eq!(playing_at(clips, 300_000), vec!["two"], "the new take does not play where it was recorded");
+        assert!(clips.iter().filter(|clip| clip.start >= 240_000).all(|clip| clip.lane.is_some()), "the new recording did not stack");
         std::fs::remove_dir_all(&folder).ok();
     }
 
@@ -630,7 +667,7 @@ mod tests {
         app.place_take(0, 0, false, None, None, Ok(vec![(track, a_take(&folder, "one.wav", 480_000))]));
         app.place_take(240_000, 0, true, None, None, Ok(vec![(track, a_take(&folder, "two.wav", 480_000))]));
         let clips = &app.project.track(track).unwrap().clips;
-        assert_eq!(clips.iter().filter_map(|clip| clip.lane).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(clips.iter().filter_map(|clip| clip.lane).collect::<std::collections::BTreeSet<_>>(), [0, 1].into());
         std::fs::remove_dir_all(&folder).ok();
     }
 
@@ -666,10 +703,8 @@ mod tests {
         app.place_take(48_000, 0, true, None, None, Ok(vec![(track, a_take(&folder, "two.wav", 90_000))]));
         app.place_take(48_000, 0, false, None, None, Ok(vec![(track, a_take(&folder, "three.wav", 40_000))]));
         let clips = &app.project.track(track).unwrap().clips;
-        assert_eq!(clips.len(), 3, "a take went missing");
-        assert!(clips.iter().all(|clip| clip.lane.is_some()), "a take is outside the group");
-        let playing: Vec<_> = clips.iter().filter(|clip| clip.lane_on).map(|clip| clip.source.name.clone()).collect();
-        assert_eq!(playing.len(), 1, "more than one take plays: {playing:?}");
+        assert_eq!(playing_at(clips, 60_000), vec!["three"], "only the newest take should play where it was recorded");
+        assert_eq!(playing_at(clips, 120_000), vec!["two"], "past the short take the one before should keep playing");
         std::fs::remove_dir_all(&folder).ok();
     }
 
@@ -682,7 +717,7 @@ mod tests {
         app.place_take(96_000, 0, false, None, None, Ok(vec![(track, a_take(&folder, "one.wav", 96_000))]));
         app.place_take(48_000, 0, false, None, None, Ok(vec![(track, a_take(&folder, "two.wav", 96_000))]));
         let clips = &app.project.track(track).unwrap().clips;
-        assert_eq!(clips.iter().filter_map(|clip| clip.lane).collect::<Vec<_>>(), [0, 1], "recording from before the clip did not join it");
+        assert_eq!(clips.iter().filter_map(|clip| clip.lane).collect::<std::collections::BTreeSet<_>>(), [0, 1].into(), "recording from before the clip did not join it");
         std::fs::remove_dir_all(&folder).ok();
     }
 

@@ -54,12 +54,28 @@ enum Want {
 static A_SAVE_WAS_ASKED_FOR: AtomicBool = AtomicBool::new(false);
 static AN_UNDO_WAS_ASKED_FOR: AtomicBool = AtomicBool::new(false);
 static A_REDO_WAS_ASKED_FOR: AtomicBool = AtomicBool::new(false);
+static WINDOWS_THAT_FAILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const MOST_WINDOW_TROUBLES: usize = 16;
+
+pub fn a_window_failed(why: String) {
+    let mut held = WINDOWS_THAT_FAILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if held.len() < MOST_WINDOW_TROUBLES {
+        held.push(why);
+    }
+}
+
+pub fn windows_that_failed() -> Vec<String> {
+    std::mem::take(&mut *WINDOWS_THAT_FAILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
+
+static A_KNOB_MOVED_IN_A_WINDOW: AtomicBool = AtomicBool::new(false);
 
 fn flag_for(chord: &Reply) -> Option<&'static AtomicBool> {
     match chord {
         Reply::SaveTheSong => Some(&A_SAVE_WAS_ASKED_FOR),
         Reply::UndoAnEdit => Some(&AN_UNDO_WAS_ASKED_FOR),
         Reply::RedoAnEdit => Some(&A_REDO_WAS_ASKED_FOR),
+        Reply::KnobMoved => Some(&A_KNOB_MOVED_IN_A_WINDOW),
         _ => None,
     }
 }
@@ -84,6 +100,10 @@ pub fn asked_to_undo_an_edit() -> bool {
 
 pub fn asked_to_redo_an_edit() -> bool {
     A_REDO_WAS_ASKED_FOR.swap(false, Ordering::Relaxed)
+}
+
+pub fn a_knob_moved_in_a_window() -> bool {
+    A_KNOB_MOVED_IN_A_WINDOW.swap(false, Ordering::Relaxed)
 }
 
 enum Got {
@@ -208,6 +228,12 @@ pub struct Sandbox {
 impl Sandbox {
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    pub fn settle_seat(&mut self) {
+        if let Some(seat) = self.seat.as_mut() {
+            seat.settle();
+        }
     }
 
     pub fn start(host: &Path) -> Result<Self, String> {
@@ -369,6 +395,43 @@ impl Sandbox {
             }
             Err(RecvTimeoutError::Disconnected) => Err(self.give_up("the plugin crashed")),
         }
+    }
+
+    pub fn ask_all_within(&mut self, asks: &[Ask], within: Duration) -> Result<Vec<Reply>, String> {
+        if self.lost {
+            return Err("the plugin host is gone".into());
+        }
+        self.take_what_came_late()?;
+        let began = Instant::now();
+        self.gather_all(asks);
+        if !self.hand_over_in_time(within)? {
+            self.fell_behind()?;
+            return Ok(vec![Reply::Trouble("The plugin host is busy. Try opening its window again.".into())]);
+        }
+        for _ in asks {
+            self.expect(Want::Line)?;
+        }
+        if !self.owed.is_empty() {
+            self.owed.extend(asks.iter().map(|_| Want::Line));
+            self.fell_behind()?;
+            return Ok(Vec::new());
+        }
+        let mut replies = Vec::with_capacity(asks.len());
+        for at in 0..asks.len() {
+            match self.gets.recv_timeout(within.saturating_sub(began.elapsed())) {
+                Ok(got) => {
+                    self.late_since = None;
+                    replies.push(self.reply_from(got)?);
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    self.owed.extend((at..asks.len()).map(|_| Want::Line));
+                    self.fell_behind()?;
+                    return Ok(replies);
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err(self.give_up("the plugin crashed")),
+            }
+        }
+        Ok(replies)
     }
 
     fn reply_from(&mut self, got: Got) -> Result<Reply, String> {
@@ -620,6 +683,10 @@ fn read_for(out: impl Read, _asked: Receiver<Want>, sends: Sender<Got>, tells: S
                 match Reply::read(line) {
                     Some(Reply::LatencyMoved { seat, frames }) => {
                         let _ = tells.send((seat, frames));
+                        continue;
+                    }
+                    Some(Reply::NoWindow(why)) => {
+                        a_window_failed(why);
                         continue;
                     }
                     Some(said) if remember_the_chord(&said) => continue,
@@ -928,6 +995,7 @@ mod chord_tests {
         let _ = asked_to_save_the_song();
         let _ = asked_to_undo_an_edit();
         let _ = asked_to_redo_an_edit();
+        let _ = a_knob_moved_in_a_window();
     }
 
     fn waiting_now() -> (bool, bool, bool) {
@@ -1002,6 +1070,25 @@ mod chord_tests {
         let Ok(Got::Line(line)) = gets.recv_timeout(PATIENCE) else { panic!("the answer never came back") };
         assert_eq!(Reply::read(&line), Some(Reply::Edited(true)));
         assert_eq!(waiting_now(), (true, true, false));
+        drop(wants);
+        reader.join().expect("the reader finished");
+    }
+
+    #[test]
+    fn a_knob_moved_in_a_window_is_noted_and_never_taken_for_the_answer() {
+        let _turn = one_at_a_time();
+        let said = b"knobmoved\nknobmoved\nedited\t0\n".to_vec();
+        let (wants, asked) = channel::<Want>();
+        let (sends, gets) = channel::<Got>();
+        let (tells, _moved) = channel::<(usize, usize)>();
+        let (_, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells, taken_back));
+        wants.send(Want::Line).expect("the reader is listening");
+        let Ok(Got::Line(line)) = gets.recv_timeout(PATIENCE) else { panic!("the answer never came back") };
+        assert_eq!(Reply::read(&line), Some(Reply::Edited(false)), "the knob note was handed back as the answer");
+        assert!(a_knob_moved_in_a_window(), "the knob that moved was never noted");
+        assert!(!a_knob_moved_in_a_window(), "one look should take the note");
+        assert_eq!(waiting_now(), (false, false, false), "a knob that moved woke a chord");
         drop(wants);
         reader.join().expect("the reader finished");
     }
@@ -1134,5 +1221,28 @@ mod stalled_host_tests {
         assert!(!host.gone(), "being slow is not the same as falling over");
         host.put_down();
         assert!(host.has_gone());
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_that_would_not_open_does_not_stand_in_for_a_block() {
+        let mut said = Vec::new();
+        Reply::NoWindow("the sandbox test window would not open".into()).write(&mut said).expect("the word is written");
+        write_block(&mut said, &[[0.5f32, -0.5]; 4]).expect("the block is written");
+        let (wants, asked) = channel::<Want>();
+        let (sends, gets) = channel::<Got>();
+        let (tells, _moved) = channel::<(usize, usize)>();
+        let (_, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells, taken_back));
+        wants.send(Want::Block).expect("the reader is listening");
+        let Ok(Got::Block(came)) = gets.recv_timeout(PATIENCE) else { panic!("the block never came back") };
+        assert_eq!(came, vec![[0.5f32, -0.5]; 4]);
+        drop(wants);
+        reader.join().expect("the reader finished");
+        assert!(windows_that_failed().iter().any(|why| why == "the sandbox test window would not open"), "the window's trouble was lost");
     }
 }

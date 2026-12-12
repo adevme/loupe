@@ -67,7 +67,7 @@ use iced::widget::{
 use iced::{keyboard, window, Alignment, Element, Length, Point, Rectangle, Size, Subscription, Task};
 use loupe_engine::{
     Chains, ClipId, Command, CommandError, Edge, Engine, Fade, Frames, Input, InputChannels, InputChoice, Instrument, Note, Outcome,
-    Output, Device, Project, Source, TrackId,
+    Output, Device, Project, Source, Touched, TrackId,
 };
 
 use settings::{Settings, MAX_SCALE, MIN_SCALE};
@@ -175,7 +175,7 @@ pub enum Message {
     Delete,
     Undo,
     Redo,
-    ClipGain(f32),
+    ClipGain { clip: ClipId, db: f32 },
     SetFade { clip: ClipId, edge: Edge, fade: Fade },
     AddTrack,
     RemoveTrack(TrackId),
@@ -728,7 +728,10 @@ struct App {
     rec_shown: HashSet<TrackId>,
     copied_clips: Option<clipboard::Copied>,
     scripts: Vec<scripts::Script>,
-    background: Vec<scripts::Background>,
+    residents: Vec<scripts::Resident>,
+    script_events: Vec<scripting::Event>,
+    listen_level: f32,
+    listen_owner: Option<PathBuf>,
     drop_cut_pass: bool,
     snap: bool,
     follow: following::Follow,
@@ -889,7 +892,10 @@ impl App {
             rec_shown: HashSet::new(),
             copied_clips: None,
             scripts: Vec::new(),
-            background: Vec::new(),
+            residents: Vec::new(),
+            script_events: Vec::new(),
+            listen_level: 1.0,
+            listen_owner: None,
             drop_cut_pass: false,
             snap: settings.snap,
             follow: settings.follow,
@@ -1107,7 +1113,10 @@ impl App {
             rec_shown: HashSet::new(),
             copied_clips: None,
             scripts: Vec::new(),
-            background: Vec::new(),
+            residents: Vec::new(),
+            script_events: Vec::new(),
+            listen_level: 1.0,
+            listen_owner: None,
             drop_cut_pass: false,
             snap: false,
             follow: following::Follow::default(),
@@ -1167,6 +1176,7 @@ impl App {
                 task = Task::batch([task, window::gain_focus(self.overlay_window)]);
             }
         }
+        task = Task::batch([task, self.deliver_script_events()]);
         task = Task::batch([task, self.settle_fx_windows(), self.settle_stock_windows()]);
         if !self.a_window_of_ours(self.overlay_window) {
             self.overlay_window = self.main_window;
@@ -1320,6 +1330,9 @@ impl App {
                 }
                 self.keep_writing();
                 self.take_falls();
+                if let Some(why) = loupe_plugins::sandbox::windows_that_failed().pop() {
+                    self.problem = Some(why);
+                }
                 for open in &mut self.stocks {
                     open.editor.tick();
                 }
@@ -1456,22 +1469,40 @@ impl App {
                 }
             }
             Message::Undo => {
+                self.keep_plugin_edits_first();
                 if let Some(earlier) = self.undo.pop() {
                     self.redo.push(std::mem::replace(&mut self.project, earlier));
                     self.restored();
                 }
             }
             Message::Redo => {
+                self.keep_plugin_edits_first();
                 if let Some(later) = self.redo.pop() {
                     self.undo.push(std::mem::replace(&mut self.project, later));
                     self.restored();
                 }
             }
-            Message::ClipGain(db) => {
-                if let Some(clip) = self.selected {
-                    let gain = 10f32.powf(db / 20.0);
-                    self.edit(Some(Run::Gain(clip)), Command::SetClipGain { clip, gain });
-                }
+            Message::ClipGain { clip, db } => {
+                let Some(lead) = self.project.clip(clip).map(|found| found.gain) else {
+                    return Task::none();
+                };
+                let shift = db - 20.0 * lead.max(1e-6).log10();
+                let gains: Vec<(ClipId, f32)> = self
+                    .affected_by(clip)
+                    .into_iter()
+                    .filter_map(|id| self.project.clip(id).map(|found| (id, found.gain)))
+                    .map(|(id, was)| {
+                        let now = if id == clip { db } else { (20.0 * was.max(1e-6).log10() + shift).clamp(timeline::MIN_GAIN_DB, timeline::MAX_GAIN_DB) };
+                        (id, 10f32.powf(now / 20.0))
+                    })
+                    .collect();
+                self.transact(Some(Run::Gain(clip)), |project| {
+                    let mut last = Outcome::Done;
+                    for (clip, gain) in gains {
+                        last = project.apply(Command::SetClipGain { clip, gain })?;
+                    }
+                    Ok(last)
+                });
             }
             Message::SetFade { clip, edge, fade } => {
                 self.edit(Some(Run::Fade(clip, edge)), Command::SetClipFade { clip, edge, fade });
@@ -1491,6 +1522,7 @@ impl App {
                 if !self.armed.remove(&track) {
                     self.armed.insert(track);
                 }
+                self.happened(scripting::Event::Arm { track, armed: self.armed.contains(&track) });
                 self.listen_if_armed();
                 self.cache.clear();
             }
@@ -2127,10 +2159,15 @@ impl App {
                 }
             }
             Message::TrimClip { clip, start, offset, len } => {
-                if let Some(track) = self.project.track_of(clip).map(|track| track.id) {
+                let trims = self.trims_following(clip, start, offset, len);
+                if !trims.is_empty() {
                     self.transact(Some(Run::Trim(clip)), |project| {
-                        project.apply(Command::TrimClip { clip, offset, len })?;
-                        project.apply(Command::MoveClip { clip, track, start })
+                        let mut last = Outcome::Done;
+                        for (clip, track, start, offset, len) in trims {
+                            project.apply(Command::TrimClip { clip, offset, len })?;
+                            last = project.apply(Command::MoveClip { clip, track, start })?;
+                        }
+                        Ok(last)
                     });
                 }
             }
@@ -2904,9 +2941,9 @@ impl App {
             Subscription::none()
         };
         let looking_around = iced::time::every(Duration::from_secs(1)).map(|_| Message::LookAround);
-        let scripts_due = match self.background.is_empty() {
-            true => Subscription::none(),
-            false => iced::time::every(Duration::from_millis(SCRIPT_CHECK_MS)).map(|_| Message::ScriptsDue),
+        let scripts_due = match self.script_tick() {
+            None => Subscription::none(),
+            Some(tick) => iced::time::every(tick).map(|_| Message::ScriptsDue),
         };
         let nudging = iced::event::listen_with(|event, _status, _window| match event {
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::ArrowUp), modifiers, .. })
@@ -2948,6 +2985,18 @@ impl App {
     }
 
     fn transact(
+        &mut self,
+        run: Option<Run>,
+        change: impl FnOnce(&mut Project) -> Result<Outcome, CommandError>,
+    ) -> Option<Outcome> {
+        let a_new_step = run.is_none() || run != self.run;
+        if a_new_step && self.plugin_edits_owed() {
+            self.keep_plugin_edits_first();
+        }
+        self.keep_step(run, change)
+    }
+
+    pub(crate) fn keep_step(
         &mut self,
         run: Option<Run>,
         change: impl FnOnce(&mut Project) -> Result<Outcome, CommandError>,
@@ -3028,6 +3077,14 @@ impl App {
         racks
     }
 
+    fn show_on_the_audio_thread(&mut self, which: Touched, named: Option<loupe_engine::WindowName>) -> bool {
+        if !self.racks.is_out() || !crate::touches::racks_must_stay(&self.engine) {
+            return false;
+        }
+        self.engine.show_plugin(loupe_engine::PluginWindow { which, named });
+        true
+    }
+
     fn borrow_racks(&mut self) -> Option<Box<dyn Chains>> {
         racks::borrow(&mut self.engine, &mut self.racks)
     }
@@ -3072,10 +3129,14 @@ impl App {
         };
         let label = self.fx_label(track, slot);
         if !loupe_plugins::rack::is_built_in(&fx.path) {
+            let seat = self.project.tracks.iter().position(|t| t.id == track).unwrap_or(0) as i64;
+            let on = self.project.tracks.iter().find(|t| t.id == track).map(|t| t.name.clone()).unwrap_or_default();
+            let named = loupe_engine::WindowName { track: on.clone(), seat, label: label.clone() };
+            if self.show_on_the_audio_thread(Touched::Track(track, slot), Some(named)) {
+                return;
+            }
             if let Some(mut racks) = self.take_or_make_racks() {
                 racks.follow(&self.project);
-                let seat = self.project.tracks.iter().position(|t| t.id == track).unwrap_or(0) as i64;
-                let on = self.project.tracks.iter().find(|t| t.id == track).map(|t| t.name.clone()).unwrap_or_default();
                 let _ = racks.on_track(track, slot, &on, seat);
                 let _ = racks.called(track, slot, &label);
                 if let Err(why) = racks.show(track, slot) {
@@ -3117,6 +3178,9 @@ impl App {
             return;
         };
         if !loupe_plugins::rack::is_built_in(&fx.path) {
+            if self.show_on_the_audio_thread(Touched::Clip(clip, slot), None) {
+                return;
+            }
             if let Some(mut racks) = self.take_or_make_racks() {
                 racks.follow(&self.project);
                 if let Err(why) = racks.show_clip(clip, slot) {
@@ -3410,6 +3474,7 @@ impl App {
     fn stop_playing(&mut self) {
         self.engine.stop();
         self.playing = false;
+        self.happened(scripting::Event::Stop);
         self.settle = SETTLE_TICKS;
         self.writing = None;
     }
@@ -3422,6 +3487,7 @@ impl App {
         self.engine.play();
         self.playing = true;
         self.start_meters_afresh();
+        self.happened(scripting::Event::Play);
     }
 
     fn set_loop(&mut self, range: LoopRange) {
@@ -4309,6 +4375,9 @@ impl App {
             }
             return;
         }
+        if self.show_on_the_audio_thread(Touched::Master(slot), None) {
+            return;
+        }
         if let Some(mut racks) = self.take_or_make_racks() {
             racks.follow(&self.project);
             if let Err(why) = racks.show_master(slot) {
@@ -4338,6 +4407,9 @@ impl App {
             if let Some(window) = stockwin::Window::open(stockwin::Spot::Monitor, slot, fx.index, &fx.name, &values, peek, rate, bpm) {
                 self.stocks_waiting.push(window);
             }
+            return;
+        }
+        if self.show_on_the_audio_thread(Touched::Monitor(slot), None) {
             return;
         }
         if let Some(mut racks) = self.take_or_make_racks() {
@@ -4699,5 +4771,86 @@ mod automation_undo {
         assert_eq!(points(&app), start + 2, "one undo took back more than the last point");
         let _ = app.update(Message::Undo);
         assert_eq!(points(&app), start + 1);
+    }
+}
+
+#[cfg(test)]
+mod plugin_windows_while_playing {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    const A_HEAVY_WINDOW: Duration = Duration::from_millis(150);
+
+    #[derive(Default)]
+    struct Seen {
+        shown_off_the_audio_thread: AtomicUsize,
+        shown_on_time: std::sync::Mutex<Vec<loupe_engine::PluginWindow>>,
+        blocks: AtomicUsize,
+    }
+
+    struct Watched(Arc<Seen>);
+
+    impl Chains for Watched {
+        fn process_with(&mut self, _track: TrackId, _audio: &mut [[f32; 2]], _side: &[[f32; 2]]) {
+            self.0.blocks.fetch_add(1, Ordering::Relaxed);
+        }
+
+        fn show(&mut self, _track: TrackId, _slot: usize) -> Result<(), String> {
+            self.0.shown_off_the_audio_thread.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(A_HEAVY_WINDOW);
+            Ok(())
+        }
+
+        fn show_on_time(&mut self, window: &loupe_engine::PluginWindow) {
+            self.0.shown_on_time.lock().unwrap().push(window.clone());
+        }
+    }
+
+    fn playing_with_a_hosted_plugin() -> (App, TrackId, Arc<Seen>) {
+        let mut app = App::bare();
+        let track = match app.project.apply(Command::AddTrack { name: "Vox".into() }) {
+            Ok(Outcome::Track(track)) => track,
+            _ => panic!("the track was not made"),
+        };
+        let source = Arc::new(loupe_engine::Source::from_frames("take", vec![[0.5, 0.5]; app.engine.rate() as usize * 10]));
+        app.project.apply(Command::AddClip { track, source, start: 0 }).unwrap();
+        let fx = loupe_engine::Fx {
+            path: std::path::PathBuf::from("Auto-Tune.vst3"),
+            index: 0,
+            name: "Auto-Tune".into(),
+            bypassed: false,
+            state: Vec::new(),
+            record: false,
+            mix: 1.0,
+        };
+        app.project.apply(Command::AddFx { track, fx }).unwrap();
+        app.engine.set_project(&app.project);
+        let seen = Arc::new(Seen::default());
+        app.engine.use_chains(Box::new(Watched(seen.clone())));
+        app.racks.gone_out();
+        app.engine.play();
+        let began = Instant::now();
+        while seen.blocks.load(Ordering::Relaxed) < 3 {
+            assert!(began.elapsed() < Duration::from_secs(5), "the song never ran through the plugins");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (app, track, seen)
+    }
+
+    #[test]
+    fn opening_a_plugin_window_while_playing_leaves_the_plugins_on_the_audio_thread() {
+        let (mut app, track, seen) = playing_with_a_hosted_plugin();
+        let before = seen.blocks.load(Ordering::Relaxed);
+        let began = Instant::now();
+        app.open_plugin_window(track, 0);
+        std::thread::sleep(A_HEAVY_WINDOW.saturating_sub(began.elapsed()));
+        let through_the_plugins = seen.blocks.load(Ordering::Relaxed) - before;
+        let blocks_due = began.elapsed().as_millis() as usize / 10;
+        app.engine.stop();
+        assert_eq!(seen.shown_off_the_audio_thread.load(Ordering::Relaxed), 0, "the window was opened by taking every plugin off the audio thread ({through_the_plugins} of about {blocks_due} blocks went through the plugins)");
+        assert!(app.racks.is_out(), "the plugins were not handed back to the audio thread");
+        assert!(through_the_plugins + 3 >= blocks_due, "only {through_the_plugins} of about {blocks_due} blocks went through the plugins while the window opened");
+        let named = loupe_engine::WindowName { track: "Vox".into(), seat: 0, label: app.fx_label(track, 0) };
+        assert_eq!(*seen.shown_on_time.lock().unwrap(), vec![loupe_engine::PluginWindow { which: Touched::Track(track, 0), named: Some(named) }], "the audio thread was not asked to open the window");
     }
 }
