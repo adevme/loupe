@@ -153,8 +153,8 @@ mod tests {
         let crew = Crew::of(2);
         let mut ran = 0u32;
         let jobs: Vec<Box<dyn FnMut() + Send + '_>> = vec![
-            Box::new(|| panic!("a plugin job blew up")) as Box<dyn FnMut() + Send + '_>,
-            Box::new(|| ran += 1) as Box<dyn FnMut() + Send + '_>,
+            Box::new(|| panic!("a plugin job blew up")),
+            Box::new(|| ran += 1),
         ];
         crew.run_all(jobs);
         assert_eq!(ran, 1);

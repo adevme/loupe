@@ -1925,17 +1925,28 @@ mod fallen_tests {
 
     #[test]
     fn a_host_that_catches_up_is_heard_again() {
-        let script = answering_host("catches-up", "0", 0);
+        let script = host(
+            "catches-up",
+            "read ask\nprintf 'loaded\\t2\\t2\\t0\\n'\nlate=0.3\nwhile read ask; do\n  case \"$ask\" in\n    process*) [ \"$late\" = 0 ] || sleep \"$late\"; late=0; head -c 517 > /dev/null; printf 'B\\100\\000\\000\\000'; head -c 512 /dev/zero ;;\n  esac\ndone\n",
+        );
         let mut rack = kept_in_time(&script);
-        let mut answered = 0;
-        for _ in 0..50 {
+        assert!(rack.late_replies() >= 1, "the block the host slept through was not counted late");
+        let mut late = rack.late_replies();
+        let gave_up = std::time::Instant::now();
+        loop {
             let mut audio = vec![[0.5; 2]; 64];
             rack.process(&mut audio);
-            answered += 1;
+            assert!(rack.slots()[0].trouble.is_none(), "{:?}", rack.slots()[0].trouble);
+            if audio != vec![[0.5; 2]; 64] {
+                assert_eq!(audio, vec![[0.0; 2]; 64], "what came back was not the host's answer");
+                break;
+            }
+            late += 1;
+            assert_eq!(rack.late_replies(), late, "a block that came back dry was not counted late");
+            assert!(gave_up.elapsed() < std::time::Duration::from_secs(10), "a host that answers at once was never heard again after one late block");
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert_eq!(answered, 50);
-        assert!(rack.late_replies() < 50, "a host that answers at once was counted late every time");
-        assert!(rack.slots()[0].trouble.is_none());
+        assert_eq!(rack.late_replies(), late, "the block the host was heard on was counted late");
     }
 
     #[test]
