@@ -35,6 +35,7 @@ pub struct Load {
     pub overloads: u64,
 }
 const MOST_HEARD: usize = 8;
+const TRACKS_HEARD_WITHOUT_GROWING: usize = METERS;
 const EAR_SPARE_SECONDS: f64 = 0.002;
 const EAR_MOST_SPARE_SECONDS: f64 = 0.01;
 const EAR_LOOKS_OVER_SECONDS: f64 = 0.25;
@@ -349,6 +350,20 @@ impl Ear {
     }
 }
 
+fn an_ear_with_room() -> Ear {
+    Ear {
+        voice: vec![0.0; MAX_BLOCK * MOST_INPUTS],
+        track: vec![[0.0; 2]; MAX_BLOCK],
+        out: vec![[0.0; 2]; MAX_BLOCK],
+        mix: (0..TRACKS_HEARD_WITHOUT_GROWING).map(|_| vec![[0.0; 2]; MAX_BLOCK]).collect(),
+        sides: (0..TRACKS_HEARD_WITHOUT_GROWING).map(|_| vec![[0.0; 2]; MAX_BLOCK]).collect(),
+        pre: vec![[0.0; 2]; MAX_BLOCK],
+        depth: Vec::with_capacity(TRACKS_HEARD_WITHOUT_GROWING),
+        shape: Vec::with_capacity(TRACKS_HEARD_WITHOUT_GROWING),
+        ..Ear::default()
+    }
+}
+
 fn room_to_hear(ear: &mut Ear, tracks: usize, frames: usize) {
     if ear.mix.len() < tracks {
         ear.mix.resize_with(tracks, Vec::new);
@@ -465,7 +480,7 @@ fn pair(rate: u32) -> (Rt, Remote) {
         count_in_len: 0,
         load: 0.0,
         load_peak: 0.0,
-        ear: Ear { voice: vec![0.0; MAX_BLOCK * MOST_INPUTS], track: vec![[0.0; 2]; MAX_BLOCK], ..Ear::default() },
+        ear: an_ear_with_room(),
         hear_through_chain: true,
         done_feeds: done_in,
         scratch,
@@ -2663,19 +2678,24 @@ mod tests {
 
     thread_local! {
         static WATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        static FREED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
 
-    static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+    fn note(count: &'static std::thread::LocalKey<std::cell::Cell<u64>>) {
+        if WATCHING.try_with(|watching| watching.get()).unwrap_or(false) {
+            let _ = count.try_with(|seen| seen.set(seen.get() + 1));
+        }
+    }
 
     unsafe impl std::alloc::GlobalAlloc for Counted {
         unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-            if WATCHING.try_with(|watching| watching.get()).unwrap_or(false) {
-                ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-            }
+            note(&MADE);
             unsafe { std::alloc::GlobalAlloc::alloc(&std::alloc::System, layout) }
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+            note(&FREED);
             unsafe { std::alloc::GlobalAlloc::dealloc(&std::alloc::System, ptr, layout) }
         }
     }
@@ -2683,12 +2703,21 @@ mod tests {
     #[global_allocator]
     static COUNTED: Counted = Counted;
 
-    fn watched(run: impl FnOnce()) -> u64 {
-        let before = ALLOCATIONS.load(Ordering::Relaxed);
+    #[derive(Debug, PartialEq)]
+    struct Spent {
+        made: u64,
+        freed: u64,
+    }
+
+    const NOTHING_SPENT: Spent = Spent { made: 0, freed: 0 };
+
+    fn watched(run: impl FnOnce()) -> Spent {
+        let made = MADE.with(std::cell::Cell::get);
+        let freed = FREED.with(std::cell::Cell::get);
         WATCHING.with(|watching| watching.set(true));
         run();
         WATCHING.with(|watching| watching.set(false));
-        ALLOCATIONS.load(Ordering::Relaxed) - before
+        Spent { made: MADE.with(std::cell::Cell::get) - made, freed: FREED.with(std::cell::Cell::get) - freed }
     }
 
     fn heavy_rig(counted: &Arc<AtomicU64>) -> (Arc<Project>, Vec<(TrackId, usize)>, Rt, Remote) {
@@ -2822,7 +2851,37 @@ mod tests {
                 thread::sleep(Duration::from_millis(1));
             }
         });
-        assert_eq!((steady, jumping), (0, 0), "the callback allocated {steady} times steady and {jumping} times across a jump");
+        assert_eq!((&steady, &jumping), (&NOTHING_SPENT, &NOTHING_SPENT), "the callback spent {steady:?} steady and {jumping:?} across a jump");
+    }
+
+    fn a_mic_heard_on(rt: &mut Rt, remote: &mut Remote, track: TrackId) -> Producer<f32> {
+        let (mut mic, feed) = RingBuffer::new(1 << 16);
+        remote.outbox.push(Msg::Hear(Some((feed, RATE, 1)))).ok().unwrap();
+        rt.process(512);
+        while mic.push(0.25).is_ok() {}
+        remote.outbox.push(Msg::HearOn([Some(track), None, None, None, None, None, None, None])).ok().unwrap();
+        mic
+    }
+
+    #[test]
+    fn nothing_is_allocated_or_freed_in_the_callback_when_monitoring_starts() {
+        for through_the_chains in [true, false] {
+            let counted = Arc::new(AtomicU64::new(0));
+            let (p, _, mut rt, mut remote) = heavy_rig(&counted);
+            let sung = p.tracks.iter().find(|track| track.parent.is_some()).map(|track| track.id).expect("a track that sings into a bus");
+            remote.outbox.push(Msg::HearThroughChain(through_the_chains)).ok().unwrap();
+            remote.outbox.push(Msg::Endless(true)).ok().unwrap();
+            remote.outbox.push(Msg::Play).ok().unwrap();
+            rolling(&mut rt, &remote, 512, 8 * 512);
+            let mic = a_mic_heard_on(&mut rt, &mut remote, sung);
+            let first = watched(|| {
+                for _ in 0..8 {
+                    rt.process(512);
+                }
+            });
+            assert!(mic.slots() > 0, "the input was never heard");
+            assert_eq!(first, NOTHING_SPENT, "the first monitored blocks spent {first:?} with the chains heard {through_the_chains}");
+        }
     }
 
     #[test]

@@ -1,11 +1,14 @@
-use std::io::{BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::thread::JoinHandle;
+use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
+
+use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::ceiling::{Ceiling, Seat};
 use crate::wire::{read_block_or_line, write_block, Ask, Came, Link, Reply};
@@ -32,6 +35,9 @@ const SILENT_FOR_TOO_LONG: Duration = Duration::from_secs(20);
 const FIRST_BLOCK_PATIENCE: Duration = Duration::from_secs(10);
 pub const GOODBYE_PATIENCE: Duration = Duration::from_millis(500);
 pub const BETWEEN_GOODBYE_LOOKS: Duration = Duration::from_millis(5);
+const ROOM_FOR_WHAT_GOES_OUT: usize = 1 << 17;
+const BETWEEN_LOOKS_FOR_ROOM: Duration = Duration::from_millis(1);
+const SPARE_BLOCKS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ran {
@@ -106,13 +112,108 @@ enum Got {
     Gone,
 }
 
+enum Handed {
+    Whole,
+    NoRoom,
+    Deaf,
+}
+
+struct ToHost {
+    bytes: Option<Producer<u8>>,
+    writer: Thread,
+    deaf: Arc<AtomicBool>,
+}
+
+impl ToHost {
+    fn start(pipe: ChildStdin) -> Self {
+        let (bytes, waiting) = RingBuffer::new(ROOM_FOR_WHAT_GOES_OUT);
+        let deaf = Arc::new(AtomicBool::new(false));
+        let told = deaf.clone();
+        let writer = std::thread::spawn(move || write_for(pipe, waiting, told)).thread().clone();
+        Self { bytes: Some(bytes), writer, deaf }
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.deaf.load(Ordering::Acquire)
+    }
+
+    fn holds(&self, message: &[u8]) -> bool {
+        message.len() <= ROOM_FOR_WHAT_GOES_OUT
+    }
+
+    fn at_once(&mut self, message: &[u8]) -> Handed {
+        if self.is_deaf() {
+            return Handed::Deaf;
+        }
+        let Some(bytes) = self.bytes.as_mut() else { return Handed::Deaf };
+        if bytes.push_entire_slice(message).is_err() {
+            return Handed::NoRoom;
+        }
+        self.writer.unpark();
+        Handed::Whole
+    }
+
+    fn bit_by_bit(&mut self, message: &[u8], until: Instant) -> Handed {
+        let mut left = message;
+        loop {
+            if self.is_deaf() {
+                return Handed::Deaf;
+            }
+            let Some(bytes) = self.bytes.as_mut() else { return Handed::Deaf };
+            let (_, rest) = bytes.push_partial_slice(left);
+            left = rest;
+            self.writer.unpark();
+            if left.is_empty() {
+                return Handed::Whole;
+            }
+            if Instant::now() >= until {
+                return Handed::NoRoom;
+            }
+            std::thread::sleep(BETWEEN_LOOKS_FOR_ROOM);
+        }
+    }
+}
+
+impl Drop for ToHost {
+    fn drop(&mut self) {
+        self.bytes.take();
+        self.writer.unpark();
+    }
+}
+
+fn write_for(mut pipe: impl Write, mut waiting: Consumer<u8>, deaf: Arc<AtomicBool>) {
+    loop {
+        let ready = waiting.slots();
+        if ready == 0 {
+            if waiting.is_abandoned() {
+                fence(Ordering::Acquire);
+                if waiting.is_empty() {
+                    return;
+                }
+                continue;
+            }
+            std::thread::park();
+            continue;
+        }
+        let Ok(chunk) = waiting.read_chunk(ready) else { continue };
+        let (front, back) = chunk.as_slices();
+        let wrote = pipe.write_all(front).and_then(|()| pipe.write_all(back)).and_then(|()| pipe.flush());
+        chunk.commit_all();
+        if wrote.is_err() {
+            deaf.store(true, Ordering::Release);
+            return;
+        }
+    }
+}
+
 pub struct Sandbox {
     child: Child,
-    writing: ChildStdin,
+    to_host: ToHost,
     wants: Option<Sender<Want>>,
     outgoing: Vec<u8>,
     pending: Vec<u8>,
     gets: Receiver<Got>,
+    spent: Producer<Vec<[f32; 2]>>,
     moved: Receiver<(usize, usize)>,
     reader: Option<JoinHandle<()>>,
     lost: bool,
@@ -166,14 +267,16 @@ impl Sandbox {
         let (wants, asked) = channel::<Want>();
         let (sends, gets) = channel::<Got>();
         let (tells, moved) = channel::<(usize, usize)>();
-        let reader = std::thread::spawn(move || read_for(out, asked, sends, tells));
+        let (spent, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(out, asked, sends, tells, taken_back));
         Ok(Self {
             child,
-            writing,
+            to_host: ToHost::start(writing),
             wants: Some(wants),
             outgoing: Vec::with_capacity(1 << 16),
             pending: Vec::new(),
             gets,
+            spent,
             moved,
             reader: Some(reader),
             lost: false,
@@ -194,12 +297,52 @@ impl Sandbox {
         Ok(())
     }
 
-    fn write_with_pending(&mut self, ask: &Ask) -> std::io::Result<()> {
+    fn gather(&mut self, ask: &Ask) {
+        self.gather_all(std::slice::from_ref(ask));
+    }
+
+    fn gather_all(&mut self, asks: &[Ask]) {
         self.outgoing.clear();
-        self.outgoing.append(&mut self.pending);
-        ask.write(&mut self.outgoing)?;
-        self.writing.write_all(&self.outgoing)?;
-        self.writing.flush()
+        self.outgoing.extend_from_slice(&self.pending);
+        for ask in asks {
+            let _ = ask.write(&mut self.outgoing);
+        }
+    }
+
+    fn hand_over_by(&mut self, until: Instant) -> Result<(), String> {
+        match self.to_host.bit_by_bit(&self.outgoing, until) {
+            Handed::Whole => {
+                self.pending.clear();
+                Ok(())
+            }
+            Handed::NoRoom => Err(self.give_up("the plugin host went quiet")),
+            Handed::Deaf => Err(self.give_up("the plugin host stopped listening")),
+        }
+    }
+
+    fn hand_over_in_time(&mut self, within: Duration) -> Result<bool, String> {
+        if !self.to_host.holds(&self.outgoing) {
+            return self.hand_over_by(Instant::now() + within).map(|()| true);
+        }
+        match self.to_host.at_once(&self.outgoing) {
+            Handed::Whole => {
+                self.pending.clear();
+                Ok(true)
+            }
+            Handed::NoRoom => Ok(false),
+            Handed::Deaf => Err(self.give_up("the plugin host stopped listening")),
+        }
+    }
+
+    fn expect(&mut self, want: Want) -> Result<(), String> {
+        if self.wants.as_ref().is_none_or(|w| w.send(want).is_err()) {
+            return Err(self.give_up("the plugin host stopped listening"));
+        }
+        Ok(())
+    }
+
+    fn hand_back(&mut self, used: Vec<[f32; 2]>) {
+        let _ = self.spent.push(used);
     }
 
     pub fn ask(&mut self, ask: Ask) -> Result<Reply, String> {
@@ -211,7 +354,9 @@ impl Sandbox {
             return Err("the plugin host is gone".into());
         }
         self.settle_what_is_owed()?;
-        self.send_the_ask(&ask, Want::Line)?;
+        self.gather(&ask);
+        self.hand_over_by(Instant::now() + patience)?;
+        self.expect(Want::Line)?;
         match self.gets.recv_timeout(patience) {
             Ok(got) => {
                 self.late_since = None;
@@ -227,7 +372,12 @@ impl Sandbox {
             return Err("the plugin host is gone".into());
         }
         self.take_what_came_late()?;
-        self.send_the_ask(&ask, Want::Line)?;
+        self.gather(&ask);
+        if !self.hand_over_in_time(within)? {
+            self.fell_behind()?;
+            return Ok(None);
+        }
+        self.expect(Want::Line)?;
         if !self.owed.is_empty() {
             self.owed.push_back(Want::Line);
             self.fell_behind()?;
@@ -252,26 +402,20 @@ impl Sandbox {
             return Err("the plugin host is gone".into());
         }
         self.take_what_came_late()?;
-        let behind = !self.owed.is_empty();
-        self.outgoing.clear();
-        self.outgoing.append(&mut self.pending);
-        for ask in asks {
-            let _ = ask.write(&mut self.outgoing);
-        }
-        if self.writing.write_all(&self.outgoing).is_err() || self.writing.flush().is_err() {
-            return Err(self.give_up("the plugin host stopped listening"));
+        let began = Instant::now();
+        self.gather_all(asks);
+        if !self.hand_over_in_time(within)? {
+            self.fell_behind()?;
+            return Ok(vec![Reply::Trouble("The plugin host is busy. Try opening its window again.".into())]);
         }
         for _ in asks {
-            if self.wants.as_ref().is_none_or(|w| w.send(Want::Line).is_err()) {
-                return Err(self.give_up("the plugin host stopped listening"));
-            }
+            self.expect(Want::Line)?;
         }
-        if behind {
+        if !self.owed.is_empty() {
             self.owed.extend(asks.iter().map(|_| Want::Line));
             self.fell_behind()?;
             return Ok(Vec::new());
         }
-        let began = Instant::now();
         let mut replies = Vec::with_capacity(asks.len());
         for at in 0..asks.len() {
             match self.gets.recv_timeout(within.saturating_sub(began.elapsed())) {
@@ -290,16 +434,6 @@ impl Sandbox {
         Ok(replies)
     }
 
-    fn send_the_ask(&mut self, ask: &Ask, want: Want) -> Result<(), String> {
-        if self.write_with_pending(ask).is_err() {
-            return Err(self.give_up("the plugin host stopped listening"));
-        }
-        if self.wants.as_ref().is_none_or(|w| w.send(want).is_err()) {
-            return Err(self.give_up("the plugin host stopped listening"));
-        }
-        Ok(())
-    }
-
     fn reply_from(&mut self, got: Got) -> Result<Reply, String> {
         match got {
             Got::Line(line) => match Reply::read(&line) {
@@ -307,7 +441,10 @@ impl Sandbox {
                 Some(reply) => Ok(reply),
                 None => Err(format!("the plugin host said {}", line.trim())),
             },
-            Got::Block(_) => Err(self.give_up("the plugin host answered out of turn")),
+            Got::Block(came) => {
+                self.hand_back(came);
+                Err(self.give_up("the plugin host answered out of turn"))
+            }
             Got::Gone => Err(self.give_up("the plugin crashed")),
         }
     }
@@ -375,25 +512,23 @@ impl Sandbox {
             self.fell_behind()?;
             return Ok(Ran::Late);
         }
-        self.outgoing.clear();
-        self.outgoing.append(&mut self.pending);
-        let _ = ask.write(&mut self.outgoing);
+        self.gather(&ask);
         let _ = write_block(&mut self.outgoing, audio);
         if !side.is_empty() {
             let _ = write_block(&mut self.outgoing, side);
         }
-        if self.writing.write_all(&self.outgoing).is_err() || self.writing.flush().is_err() {
-            return Err(self.give_up("the plugin host stopped listening"));
+        if !self.hand_over_in_time(within)? {
+            self.fell_behind()?;
+            return Ok(Ran::Late);
         }
-        if self.wants.as_ref().is_none_or(|w| w.send(Want::Block).is_err()) {
-            return Err(self.give_up("the plugin host stopped listening"));
-        }
+        self.expect(Want::Block)?;
         self.ran = true;
         match self.reply_within(within) {
             Ok(Got::Block(came)) => {
                 self.late_since = None;
                 audio.clear();
                 audio.extend_from_slice(&came);
+                self.hand_back(came);
                 Ok(Ran::InTime)
             }
             Ok(Got::Line(line)) => Err(self.took_it_badly(&line)),
@@ -450,7 +585,10 @@ impl Sandbox {
 
     fn check_what_came_late(&mut self, want: Want, got: Got) -> Result<(), String> {
         match (want, got) {
-            (Want::Block, Got::Block(_)) => Ok(()),
+            (Want::Block, Got::Block(came)) => {
+                self.hand_back(came);
+                Ok(())
+            }
             (Want::Block, Got::Line(line)) => Err(self.took_it_badly(&line)),
             (Want::Line, got @ (Got::Line(_) | Got::Block(_))) => self.reply_from(got).map(|_| ()),
             (_, Got::Gone) => Err(self.give_up("the plugin crashed")),
@@ -512,18 +650,30 @@ impl Sandbox {
 
     fn give_up(&mut self, why: &str) -> String {
         self.lost = true;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
         self.seat.take();
         why.to_string()
     }
+
+    pub fn put_down(&mut self) {
+        self.lost = true;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.seat.take();
+    }
 }
 
-fn read_for(out: impl Read, _asked: Receiver<Want>, sends: Sender<Got>, tells: Sender<(usize, usize)>) {
+fn something_came(reading: &mut BufReader<impl Read>) -> bool {
+    reading.fill_buf().is_ok_and(|waiting| !waiting.is_empty())
+}
+
+fn read_for(out: impl Read, _asked: Receiver<Want>, sends: Sender<Got>, tells: Sender<(usize, usize)>, mut spent: Consumer<Vec<[f32; 2]>>) {
     let mut reading = BufReader::new(out);
     let mut audio = Vec::new();
     loop {
         let got = loop {
+            if audio.capacity() == 0 && something_came(&mut reading) {
+                audio = spent.pop().unwrap_or_default();
+            }
             let came = match read_block_or_line(&mut reading, &mut audio) {
                 Ok(Came::Block) => Got::Block(std::mem::take(&mut audio)),
                 Ok(Came::Line(line)) => Got::Line(line),
@@ -557,19 +707,16 @@ impl Sandbox {
         if self.lost || self.said_bye {
             return;
         }
-        let _ = self.write_with_pending(&Ask::Quit);
+        self.gather(&Ask::Quit);
+        if matches!(self.to_host.bit_by_bit(&self.outgoing, Instant::now() + GOODBYE_PATIENCE), Handed::Whole) {
+            self.pending.clear();
+        }
         self.said_bye = true;
         self.seat.take();
     }
 
     pub fn has_gone(&mut self) -> bool {
         self.lost || matches!(self.child.try_wait(), Ok(Some(_)))
-    }
-
-    pub fn make_it_go(&mut self) {
-        if !self.has_gone() {
-            let _ = self.give_up("the plugin host would not quit when it was asked");
-        }
     }
 }
 
@@ -585,7 +732,7 @@ pub fn see_them_out(mut hosts: Vec<&mut Sandbox>) {
         std::thread::sleep(BETWEEN_GOODBYE_LOOKS);
     }
     for host in hosts.iter_mut() {
-        host.make_it_go();
+        host.put_down();
     }
 }
 
@@ -594,14 +741,11 @@ impl Drop for Sandbox {
         if !self.lost {
             self.say_bye();
             let since = Instant::now();
-            while !self.has_gone() {
-                if since.elapsed() >= GOODBYE_PATIENCE {
-                    self.make_it_go();
-                    break;
-                }
+            while !self.has_gone() && since.elapsed() < GOODBYE_PATIENCE {
                 std::thread::sleep(BETWEEN_GOODBYE_LOOKS);
             }
         }
+        self.put_down();
         self.wants.take();
         self.reader.take();
     }
@@ -920,7 +1064,8 @@ mod chord_tests {
         let (wants, asked) = channel::<Want>();
         let (sends, gets) = channel::<Got>();
         let (tells, _moved) = channel::<(usize, usize)>();
-        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells));
+        let (_, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells, taken_back));
         wants.send(Want::Line).expect("the reader is listening");
         let Ok(Got::Line(line)) = gets.recv_timeout(PATIENCE) else { panic!("the answer never came back") };
         assert_eq!(Reply::read(&line), Some(Reply::Edited(true)));
@@ -936,7 +1081,8 @@ mod chord_tests {
         let (wants, asked) = channel::<Want>();
         let (sends, gets) = channel::<Got>();
         let (tells, _moved) = channel::<(usize, usize)>();
-        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells));
+        let (_, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells, taken_back));
         wants.send(Want::Line).expect("the reader is listening");
         let Ok(Got::Line(line)) = gets.recv_timeout(PATIENCE) else { panic!("the answer never came back") };
         assert_eq!(Reply::read(&line), Some(Reply::Edited(false)), "the knob note was handed back as the answer");
@@ -956,7 +1102,8 @@ mod chord_tests {
         let (wants, asked) = channel::<Want>();
         let (sends, gets) = channel::<Got>();
         let (tells, _moved) = channel::<(usize, usize)>();
-        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells));
+        let (_, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells, taken_back));
         wants.send(Want::Block).expect("the reader is listening");
         let Ok(Got::Block(came)) = gets.recv_timeout(PATIENCE) else { panic!("the block never came back") };
         assert_eq!(came, vec![[0.25f32, -0.25]; 4]);
@@ -978,7 +1125,8 @@ mod latency_tests {
         let (wants, asked) = channel::<Want>();
         let (sends, gets) = channel::<Got>();
         let (tells, moved) = channel::<(usize, usize)>();
-        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells));
+        let (_, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells, taken_back));
         wants.send(Want::Block).expect("the reader is listening");
         let Ok(Got::Block(came)) = gets.recv_timeout(PATIENCE) else { panic!("the block never came back") };
         assert_eq!(came, vec![[0.5f32, -0.5]; 4]);
@@ -993,7 +1141,8 @@ mod latency_tests {
         let (wants, asked) = channel::<Want>();
         let (sends, gets) = channel::<Got>();
         let (tells, moved) = channel::<(usize, usize)>();
-        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells));
+        let (_, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells, taken_back));
         wants.send(Want::Line).expect("the reader is listening");
         let Ok(Got::Line(line)) = gets.recv_timeout(PATIENCE) else { panic!("the answer never came back") };
         assert_eq!(Reply::read(&line), Some(Reply::Fine));
@@ -1002,6 +1151,76 @@ mod latency_tests {
         assert!(moved.try_recv().is_err(), "nothing else was said");
         drop(wants);
         reader.join().expect("the reader finished");
+    }
+}
+
+#[cfg(test)]
+mod hand_back_tests {
+    use super::*;
+
+    #[test]
+    fn a_block_handed_back_is_read_into_again() {
+        let (from_host, mut host_says) = std::io::pipe().expect("a pipe to stand in for the host");
+        let (wants, asked) = channel::<Want>();
+        let (sends, gets) = channel::<Got>();
+        let (tells, _moved) = channel::<(usize, usize)>();
+        let (mut spent, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(from_host, asked, sends, tells, taken_back));
+        write_block(&mut host_says, &[[0.5f32; 2]; 64]).expect("the first block is sent");
+        let Ok(Got::Block(first)) = gets.recv_timeout(PATIENCE) else { panic!("the first block never came back") };
+        let room = first.as_ptr();
+        spent.push(first).expect("there is room to hand the block back");
+        write_block(&mut host_says, &[[0.25f32; 2]; 64]).expect("the second block is sent");
+        let Ok(Got::Block(second)) = gets.recv_timeout(PATIENCE) else { panic!("the second block never came back") };
+        assert_eq!(second.as_ptr(), room, "the second block was read into fresh memory");
+        assert_eq!(second, vec![[0.25f32; 2]; 64]);
+        drop(host_says);
+        drop(wants);
+        reader.join().expect("the reader finished");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod stalled_host_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Fake(PathBuf);
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            if let Some(folder) = self.0.parent() {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        }
+    }
+
+    fn deaf_host() -> Fake {
+        let folder = std::env::temp_dir().join(format!("loupe-deaf-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder to work in");
+        let file = folder.join("loupe-host");
+        std::fs::write(&file, "#!/bin/sh\nexec sleep 30\n").expect("the fake host is written");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("the fake host can run");
+        Fake(file)
+    }
+
+    #[test]
+    fn a_host_that_stops_reading_never_holds_up_a_block() {
+        let fake = deaf_host();
+        let mut host = Sandbox::start(&fake.0).expect("the fake host starts");
+        let mut audio = vec![[0.5f32; 2]; 4_096];
+        let side = vec![[0.25f32; 2]; 4_096];
+        let began = Instant::now();
+        for _ in 0..4 {
+            assert_eq!(host.run_within(&mut audio, &side, None, Duration::from_millis(5)), Ok(Ran::Late));
+        }
+        for knob in 0..20_000 {
+            assert_eq!(host.ask_within(Ask::Turn { knob, value: 0.5 }, Duration::from_millis(1)), Ok(None));
+        }
+        assert!(began.elapsed() < Duration::from_secs(5), "a host that stopped reading held the caller up for {:?}", began.elapsed());
+        assert!(!host.gone(), "being slow is not the same as falling over");
+        host.put_down();
+        assert!(host.has_gone());
     }
 }
 
@@ -1017,7 +1236,8 @@ mod window_tests {
         let (wants, asked) = channel::<Want>();
         let (sends, gets) = channel::<Got>();
         let (tells, _moved) = channel::<(usize, usize)>();
-        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells));
+        let (_, taken_back) = RingBuffer::new(SPARE_BLOCKS);
+        let reader = std::thread::spawn(move || read_for(&said[..], asked, sends, tells, taken_back));
         wants.send(Want::Block).expect("the reader is listening");
         let Ok(Got::Block(came)) = gets.recv_timeout(PATIENCE) else { panic!("the block never came back") };
         assert_eq!(came, vec![[0.5f32, -0.5]; 4]);
