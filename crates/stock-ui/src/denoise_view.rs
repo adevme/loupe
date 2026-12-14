@@ -110,17 +110,20 @@ impl canvas::Program<Change> for Bands<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let look = self.editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
         let mut frame = graph_frame(renderer, size, &look);
         let plot = Plot { left: INSET, width: (size.width - INSET * 2.0 - 34.0).max(1.0), top: INSET + TOP_GAP, tall: (size.height - INSET * 2.0 - TOP_GAP - BOTTOM_GAP).max(1.0) };
+
         for hz in MARKS {
             let x = plot.across(hz).round();
             frame.fill_rectangle(Point::new(x, plot.top), Size::new(1.0, plot.tall), look.grid);
             let said = if hz >= 1000.0 { format!("{:.0}k", hz / 1000.0) } else { format!("{hz:.0}") };
             axis_text(&mut frame, &said, Point::new(x, size.height - INSET - 4.0), &look, (0.5, 1.0));
         }
+
         for db in [-24.0, -48.0, -72.0] {
             let y = plot.down(db);
             guide(&mut frame, Point::new(plot.left, y), plot.width, look.grid);
@@ -128,6 +131,7 @@ impl canvas::Program<Change> for Bands<'_> {
         }
         let cut = self.editor.kept.iter().map(|keep| 20.0 * keep.max(1e-6).log10()).fold(0.0f32, f32::min);
         put_text_in(&mut frame, &format!("TAKING OUT UP TO {:.0} dB", -cut), Point::new(INSET + 10.0, INSET + 12.0), 9.5, look.text_dim, (0.0, 0.0), MEDIUM);
+
         for (x, colour, label) in [(size.width - INSET - 150.0, look.neutral(), "HEARD"), (size.width - INSET - 80.0, look.danger, "ROOM")] {
             frame.fill(&canvas::Path::circle(Point::new(x, INSET + 17.0), 3.0), colour);
             put_text_in(&mut frame, label, Point::new(x + 8.0, INSET + 17.0), 9.5, look.text_dim, (0.0, 0.5), MEDIUM);

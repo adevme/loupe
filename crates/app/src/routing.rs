@@ -15,6 +15,7 @@ pub fn loudest_send() -> f32 {
 
 pub fn gain_from(typed: &str) -> Option<f32> {
     let typed = typed.trim();
+
     if let Some(percent) = typed.strip_suffix('%') {
         let percent = percent.trim().parse::<f32>().ok().filter(|percent| percent.is_finite())?;
         return Some((percent / 100.0).clamp(0.0, loudest_send()));
@@ -54,6 +55,7 @@ impl App {
         let heading = text(format!("Routing for {}", track.name)).size(14).font(palette.semibold);
         let master = TrackChoice { id: TrackId(0), name: "Master".into() };
         let mut homes = vec![master.clone()];
+
         for other in &self.project.tracks {
             if other.id != from && !self.project.descends_from(other.id, from) {
                 homes.push(TrackChoice { id: other.id, name: other.name.clone() });
@@ -73,6 +75,7 @@ impl App {
         .spacing(10)
         .align_y(Alignment::Center);
         let mut rows = column![].spacing(10);
+
         for send in &track.sends {
             let Some(target) = self.project.tracks.iter().find(|t| t.id == send.to) else {
                 continue;
@@ -117,11 +120,13 @@ impl App {
                 .align_y(Alignment::Center),
             );
         }
+
         if track.sends.is_empty() {
             rows = rows.push(text("No sends yet.").size(12.5).color(palette.text_dim));
         }
         let mut coming = column![].spacing(6);
         let mut receives = 0;
+
         for other in &self.project.tracks {
             for send in other.sends.iter().filter(|send| send.to == from) {
                 receives += 1;
@@ -133,10 +138,12 @@ impl App {
                 );
             }
         }
+
         for child in self.project.tracks.iter().filter(|t| t.parent == Some(from)) {
             receives += 1;
             coming = coming.push(text(format!("{} (inside this folder)", child.name)).size(12.5).color(palette.text_dim));
         }
+
         if receives == 0 {
             coming = coming.push(text("Nothing comes in.").size(12.5).color(palette.text_dim));
         }

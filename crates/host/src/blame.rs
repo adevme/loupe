@@ -30,11 +30,13 @@ fn name_the_seat() {
         mine => mine,
     };
     let fd = TELLING.load(Ordering::Relaxed);
+
     if seat == 0 || fd < 0 {
         return;
     }
     let mut line = [0u8; 32];
     let mut filled = 0;
+
     for byte in FELL.as_bytes().iter().chain(b"\t") {
         line[filled] = *byte;
         filled += 1;
@@ -46,10 +48,12 @@ fn name_the_seat() {
         digits[counted] = b'0' + (left % 10) as u8;
         counted += 1;
         left /= 10;
+
         if left == 0 {
             break;
         }
     }
+
     while counted > 0 {
         counted -= 1;
         line[filled] = digits[counted];
@@ -94,6 +98,7 @@ fn catch_the_fall() {
     const BUS: i32 = 10;
     #[cfg(not(target_os = "macos"))]
     const BUS: i32 = 7;
+
     for which in [ILLEGAL, ABORT, ARITHMETIC, SEGMENT, BUS] {
         unsafe {
             signal(which, fell as *const () as usize);

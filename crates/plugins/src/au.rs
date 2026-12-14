@@ -129,6 +129,7 @@ fn text_of(raw: *const c_void) -> String {
     let mut buffer = [0i8; 512];
     let got = unsafe { CFStringGetCString(raw, buffer.as_mut_ptr(), buffer.len() as isize, 0x0800_0100) };
     unsafe { CFRelease(raw) };
+
     if !got {
         return String::new();
     }
@@ -138,15 +139,18 @@ fn text_of(raw: *const c_void) -> String {
 
 pub fn effects() -> Vec<(String, Description)> {
     let mut out = Vec::new();
+
     for kind in [FX, MUSIC_FX] {
         let wanted = Description { kind, ..Default::default() };
         let mut at: *mut c_void = std::ptr::null_mut();
         loop {
             at = unsafe { AudioComponentFindNext(at, &wanted) };
+
             if at.is_null() {
                 break;
             }
             let mut about = Description::default();
+
             if unsafe { AudioComponentGetDescription(at, &mut about) } != 0 {
                 continue;
             }
@@ -166,6 +170,7 @@ pub struct Library {
 impl Library {
     pub fn open(_bundle: &Path) -> Result<Self, String> {
         let found = effects();
+
         if found.is_empty() {
             return Err("no Audio Units are installed".into());
         }
@@ -191,8 +196,10 @@ unsafe extern "C" fn feed(
     let waiting = &mut *(context as *mut Waiting);
     let list = &mut *data;
     let count = (frames as usize).min(waiting.left.len());
+
     for (which, buffer) in list.buffers.iter_mut().take(list.count as usize).enumerate() {
         let from = if which == 0 { &waiting.left } else { &waiting.right };
+
         if buffer.data.is_null() {
             continue;
         }
@@ -220,10 +227,12 @@ impl Effect {
     pub fn start(library: Library, index: usize, rate: f64, block: usize) -> Result<Self, String> {
         let (_, about) = library.found.get(index).ok_or("there is no such Audio Unit")?;
         let found = unsafe { AudioComponentFindNext(std::ptr::null_mut(), about) };
+
         if found.is_null() {
             return Err("that Audio Unit is gone".into());
         }
         let mut unit: *mut c_void = std::ptr::null_mut();
+
         if unsafe { AudioComponentInstanceNew(found, &mut unit) } != 0 || unit.is_null() {
             return Err("the Audio Unit would not be made".into());
         }
@@ -250,6 +259,7 @@ impl Effect {
             let most = block as u32;
             AudioUnitSetProperty(unit, MAX_FRAMES, GLOBAL_SCOPE, 0, &most as *const u32 as *const c_void, 4);
             let callback = CallbackStruct { proc_ref: Some(feed), context: waiting.as_mut() as *mut Waiting as *mut c_void };
+
             if AudioUnitSetProperty(
                 unit,
                 SET_RENDER_CALLBACK,
@@ -262,6 +272,7 @@ impl Effect {
                 AudioComponentInstanceDispose(unit);
                 return Err("the Audio Unit would not take our audio".into());
             }
+
             if AudioUnitInitialize(unit) != 0 {
                 AudioComponentInstanceDispose(unit);
                 return Err("the Audio Unit would not start up".into());
@@ -277,6 +288,7 @@ impl Effect {
 
     fn process_piece(&mut self, audio: &mut [[f32; 2]]) {
         let frames = audio.len().min(self.waiting.left.len());
+
         for (i, frame) in audio.iter().take(frames).enumerate() {
             self.waiting.left[i] = frame[0];
             self.waiting.right[i] = frame[1];
@@ -292,9 +304,11 @@ impl Effect {
         let mut flags = 0u32;
         let ok = unsafe { AudioUnitRender(self.unit, &mut flags, &stamp, 0, frames as u32, &mut list) };
         self.at += frames as f64;
+
         if ok != 0 {
             return;
         }
+
         for (i, frame) in audio.iter_mut().take(frames).enumerate() {
             frame[0] = self.out_left[i];
             frame[1] = self.out_right[i];
@@ -307,6 +321,7 @@ impl Effect {
         let got = unsafe {
             AudioUnitGetProperty(self.unit, CLASS_INFO, GLOBAL_SCOPE, 0, &mut held as *mut _ as *mut c_void, &mut size)
         };
+
         if got != 0 || held.is_null() {
             return Ok(Vec::new());
         }

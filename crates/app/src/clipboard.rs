@@ -23,6 +23,7 @@ impl Copied {
         let earliest = found.iter().map(|(_, clip, _)| clip.start).min()?;
         let highest = found.iter().map(|(row, _, _)| *row).min()?;
         let span = found.iter().map(|(_, clip, _)| clip.end()).max()? - earliest;
+
         for (row, clip, _) in &mut found {
             *row -= highest;
             clip.start -= earliest;
@@ -36,12 +37,14 @@ impl Copied {
             return Vec::new();
         };
         let mut placed = Vec::new();
+
         for (row, clip, curves) in &self.clips {
             let Some(track) = project.tracks.get(first_row + row).map(|track| track.id) else {
                 continue;
             };
             let mut copy = clip.clone();
             copy.start += at;
+
             if let Ok(Outcome::Clip(id)) = project.apply(Command::PasteClip { track, clip: copy }) {
                 for shape in curves {
                     let target = match shape.target {
@@ -49,8 +52,10 @@ impl Copied {
                         loupe_engine::Target::ClipFx { slot, knob, .. } => loupe_engine::Target::ClipFx { clip: id, slot, knob },
                         other => other,
                     };
+
                     if project.apply(Command::AddEnvelope { target }).is_ok() {
                         let _ = project.apply(Command::ClearPoints { target, from: 0, to: Frames::MAX });
+
                         for point in &shape.points {
                             let _ = project.apply(Command::PutPoint { target, point: *point });
                         }
@@ -69,10 +74,12 @@ impl App {
             return false;
         }
         let with_effects = self.selection.iter().any(|id| self.project.clip(*id).is_some_and(|clip| !clip.fx.is_empty()));
+
         if with_effects {
             self.gather_fx_state();
         }
         self.copied_clips = Copied::take(&self.project, self.selection.iter().copied());
+
         if let Some(copied) = &self.copied_clips {
             let count = copied.clips.len();
             self.notice = Some(format!("Copied {count} clip{}.", if count == 1 { "" } else { "s" }));
@@ -91,15 +98,18 @@ impl App {
     pub(crate) fn paste_clips(&mut self) {
         let Some(copied) = self.copied_clips.clone() else {
             self.notice = Some("Nothing copied yet. Select clips and press Ctrl+C.".into());
+
             return;
         };
         let top = self.paste_onto(&copied);
         let Some(top) = top else {
             self.notice = Some("Add a track to paste onto.".into());
+
             return;
         };
         let at = self.playhead;
         self.paste_at(&copied, top, at);
+
         if !self.playing && self.recording.is_none() {
             self.seek(at + copied.span);
         }
@@ -127,11 +137,13 @@ impl App {
         let mut placed = Vec::new();
         self.transact(None, |project| {
             placed = copied.place(project, top, at);
+
             if placed.is_empty() {
                 return Err(loupe_engine::CommandError::NoSuchTrack);
             }
             Ok(Outcome::Done)
         });
+
         if placed.is_empty() {
             return;
         }
@@ -151,12 +163,14 @@ mod tests {
     fn song() -> (Project, Vec<TrackId>, Vec<ClipId>) {
         let mut project = Project::new(1000);
         let mut tracks = Vec::new();
+
         for name in ["A", "B", "C"] {
             let Ok(Outcome::Track(track)) = project.apply(Command::AddTrack { name: name.into() }) else { panic!() };
             tracks.push(track);
         }
         let source = Arc::new(Source::from_frames("beat", vec![[0.1, 0.1]; 400]));
         let mut clips = Vec::new();
+
         for (track, start) in [(tracks[1], 1_000), (tracks[2], 1_200)] {
             let Ok(Outcome::Clip(clip)) = project.apply(Command::AddClip { track, source: source.clone(), start }) else { panic!() };
             clips.push(clip);

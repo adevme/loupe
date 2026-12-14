@@ -139,6 +139,7 @@ impl Effect for Transient {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         for frame in audio.iter_mut() {
             let heard = frame[0].abs().max(frame[1].abs());
             self.quick = follow(self.quick, heard, self.quick_rise, self.short_fall);

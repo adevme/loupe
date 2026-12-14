@@ -23,6 +23,7 @@ impl Stretches {
         self.making.retain(|busy| !Arc::ptr_eq(busy, &source));
         self.made.retain(|(from, s, _)| !(*s == stretch && Arc::ptr_eq(from, &source)));
         self.made.push((source, stretch, made));
+
         while self.made.len() > 1 && self.held_bytes() > KEPT_BYTES {
             self.made.remove(0);
         }
@@ -56,17 +57,20 @@ impl App {
             .filter(|clip| clip.waiting_for_stretch() && !clip.source.frames.is_empty())
             .map(|clip| (clip.source.clone(), clip.stretch))
             .collect();
+
         if waiting.is_empty() {
             return Task::none();
         }
         let mut filled = false;
         let mut tasks = Vec::new();
+
         for (source, stretch) in waiting {
             if let Some(stretched) = self.stretches.find(&source, stretch) {
                 let _ = self.project.apply(Command::FillStretch { source, stretch, stretched });
                 filled = true;
                 continue;
             }
+
             if self.stretches.making.iter().any(|busy| Arc::ptr_eq(busy, &source)) {
                 continue;
             }
@@ -83,6 +87,7 @@ impl App {
                 made,
             }));
         }
+
         if filled {
             self.engine.set_project(&self.project);
             self.cache.clear();
@@ -110,6 +115,7 @@ mod tests {
     #[test]
     fn the_cache_lets_go_of_old_stretches_once_it_is_full() {
         let mut kept = Stretches::default();
+
         for n in 0..20 {
             let from = take(60);
             kept.keep(from, 1.0 + n as f64, take(60));

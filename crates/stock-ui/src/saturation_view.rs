@@ -57,6 +57,7 @@ impl canvas::Program<Change> for Bend<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let look = self.editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -72,6 +73,7 @@ impl canvas::Program<Change> for Bend<'_> {
                 let share = |v: f32| (v / REACH + 1.0) / 2.0;
                 Point::new(pad + share(input) * inner, pad + inner - share(output.clamp(-REACH, REACH)) * inner)
             };
+
             for value in [-1.0, -0.5, 0.0, 0.5, 1.0] {
                 let p = at(value, value);
                 let colour = if value == 0.0 { look.grid_strong } else { look.grid };
@@ -96,6 +98,7 @@ impl canvas::Program<Change> for Bend<'_> {
         let values = &self.editor.knobs.values;
         let style = self.editor.knobs.params[1].chosen(values[1]).unwrap_or("").to_uppercase();
         let room = corner.x;
+
         if room > 150.0 {
             put_text_in(&mut frame, "STYLE", Point::new(room / 2.0, size.height / 2.0 - 30.0), 9.5, look.text_faint, (0.5, 0.5), SEMIBOLD);
             put_text_in(&mut frame, &style, Point::new(room / 2.0, size.height / 2.0), 26.0, look.text, (0.5, 0.5), MEDIUM);

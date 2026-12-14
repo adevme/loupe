@@ -325,6 +325,7 @@ fn colour_text(colour: Option<[u8; 3]>) -> Option<String> {
 
 fn colour_from(text: &str) -> Option<[u8; 3]> {
     let hex = text.trim().trim_start_matches('#');
+
     if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
@@ -378,6 +379,7 @@ fn knob_index(knob: &Value, names: &[String]) -> Option<usize> {
 fn built_in_values(effect: &dyn loupe_stock::Effect, state: &[u8]) -> Vec<f32> {
     let count = effect.params().len();
     let mut values: Vec<f32> = (0..count).map(|i| effect.value(i)).collect();
+
     if state.len() % 4 == 0 && state.len() <= count * 4 {
         for (slot, four) in values.iter_mut().zip(state.chunks_exact(4)) {
             *slot = f32::from_le_bytes([four[0], four[1], four[2], four[3]]);
@@ -389,6 +391,7 @@ fn built_in_values(effect: &dyn loupe_stock::Effect, state: &[u8]) -> Vec<f32> {
 fn hosted_readings(h: &mut Session, track: u64, slot: usize, name: &str) -> mlua::Result<Vec<(String, f32, String)>> {
     let plugins = h.plugins.as_deref_mut().ok_or_else(|| fail(format!("plugins are not running, so scripts cannot reach {name}")))?;
     let readings = plugins.knob_readings(TrackId(track), slot - 1);
+
     if readings.is_empty() {
         return Err(fail(format!("{name} is still loading or shows no knobs; try again in a moment")));
     }
@@ -478,6 +481,7 @@ impl Machine {
         self.turn(turn, |lua| {
             let chunk = lua.load(source).set_name(format!("={}", self.name)).into_function()?;
             chunk.call::<()>(())?;
+
             if let Some(every) = every {
                 let call = lua.create_registry_value(chunk)?;
                 let mut wiring = wiring(lua)?;
@@ -496,6 +500,7 @@ impl Machine {
                 wiring.handlers.iter().filter(|handler| handler.event == name).map(|handler| lua.registry_value(&handler.call)).collect::<mlua::Result<_>>()?
             };
             let table = event.table(lua)?;
+
             for call in calls {
                 call.call::<()>(table.clone()).map_err(|why| fail(format!("on {name}: {}", tidy_error(&why))))?;
             }
@@ -507,6 +512,7 @@ impl Machine {
         let answers = std::mem::take(&mut turn.view.responses);
         self.turn(turn, |lua| {
             let mut unclaimed = Vec::new();
+
             for answer in answers {
                 let claimed = wiring(lua)?.replies.remove(&answer.id);
                 match claimed {
@@ -526,13 +532,16 @@ impl Machine {
             let due: Vec<(u64, Function)> = {
                 let mut wiring = wiring(lua)?;
                 let mut due = Vec::new();
+
                 for timer in wiring.timers.iter_mut().filter(|timer| timer.due <= now) {
                     due.push((timer.id, lua.registry_value(&timer.call)?));
+
                     if let Some(every) = timer.every {
                         timer.due = (timer.due + every).max(now);
                     }
                 }
                 let finished: Vec<u64> = wiring.timers.iter().filter(|timer| timer.every.is_none() && timer.due <= now).map(|timer| timer.id).collect();
+
                 for id in finished {
                     if let Some(at) = wiring.timers.iter().position(|timer| timer.id == id) {
                         let timer = wiring.timers.remove(at);
@@ -541,6 +550,7 @@ impl Machine {
                 }
                 due
             };
+
             for (id, call) in due {
                 call.call::<()>(()).map_err(|why| fail(format!("on timer {id}: {}", tidy_error(&why))))?;
             }
@@ -573,6 +583,7 @@ impl Machine {
     pub fn waits_for(&self) -> String {
         let Some(wiring) = self.lua.app_data_ref::<Wiring>() else { return String::new() };
         let mut parts: Vec<String> = Vec::new();
+
         for handler in &wiring.handlers {
             if !parts.contains(&handler.event) {
                 parts.push(handler.event.clone());
@@ -583,6 +594,7 @@ impl Machine {
             1 => parts.push("a timer".into()),
             many => parts.push(format!("{many} timers")),
         }
+
         if !wiring.replies.is_empty() {
             parts.push("a web answer".into());
         }
@@ -608,6 +620,7 @@ impl Machine {
 pub fn run(source: &str, name: &str, project: &mut Project, view: View, plugins: Option<Box<dyn Chains>>) -> Result<Ran, String> {
     let machine = Machine::new(name)?;
     let done = machine.begin(source, Turn { project: project.clone(), view, plugins });
+
     if done.ran.is_ok() {
         *project = done.project;
     }
@@ -616,6 +629,7 @@ pub fn run(source: &str, name: &str, project: &mut Project, view: View, plugins:
 
 fn install(lua: &Lua) -> mlua::Result<()> {
     let globals = lua.globals();
+
     for unsafe_name in ["dofile", "loadfile", "load", "collectgarbage"] {
         globals.set(unsafe_name, Value::Nil)?;
     }
@@ -1272,6 +1286,7 @@ mod tests {
     #[test]
     fn scripts_cannot_reach_files_or_run_forever() {
         let mut project = song();
+
         for blocked in ["io.open('x')", "os.execute('ls')", "dofile('x')", "load('return 1')()", "require('x')"] {
             assert!(ran(blocked, &mut project).is_err(), "{blocked} was allowed");
         }
@@ -1443,6 +1458,7 @@ mod tests {
         wav.extend_from_slice(&16u16.to_le_bytes());
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&(frames * 4).to_le_bytes());
+
         for i in 0..frames {
             let value = ((i as f32 * 0.05).sin() * 8_000.0) as i16;
             wav.extend_from_slice(&value.to_le_bytes());

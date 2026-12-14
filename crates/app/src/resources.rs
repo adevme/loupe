@@ -59,6 +59,7 @@ impl Resources {
 
 pub fn memory_text(bytes: u64) -> String {
     let megabytes = bytes / MEGABYTE;
+
     if megabytes >= 1024 {
         format!("RAM {:.1} GB", megabytes as f64 / 1024.0)
     } else {

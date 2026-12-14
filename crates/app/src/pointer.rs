@@ -88,6 +88,7 @@ mod windows {
 
     fn ours_under(point: Point) -> Option<*mut core::ffi::c_void> {
         let found = unsafe { WindowFromPoint(point) };
+
         if found.is_null() {
             return None;
         }
@@ -113,6 +114,7 @@ mod windows {
     pub fn in_window(interface_scale: f64) -> Option<super::Point> {
         let mut point = position()?;
         let window = ours_under(point)?;
+
         if unsafe { ScreenToClient(window, &mut point) } == 0 {
             return None;
         }
@@ -148,6 +150,7 @@ impl EndlessDrag {
                 None => {
                     self.anchor = None;
                     self.last = to;
+
                     return None;
                 }
             },
@@ -184,6 +187,7 @@ pub fn pixels_per_point(interface_scale: f64) -> f32 {
 #[cfg(any(windows, test))]
 pub fn in_points(x: f32, y: f32, display_scale: f64, interface_scale: f64) -> Option<Point> {
     let pixels_per_point = display_scale * interface_scale;
+
     if !pixels_per_point.is_finite() || pixels_per_point <= 0.0 {
         return None;
     }
@@ -234,6 +238,7 @@ mod dragging {
     #[test]
     fn the_same_hand_movement_counts_the_same_at_every_scale() {
         let mut travelled = vec![];
+
         for scale in [1.0, 2.0, 2.5] {
             let mut pull = EndlessDrag::start(Point::new(10.0, 100.0 / scale), false, scale);
             travelled.push(pull.moved(Point::new(10.0, 60.0 / scale), 1.0));

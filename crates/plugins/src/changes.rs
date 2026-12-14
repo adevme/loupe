@@ -50,6 +50,7 @@ impl IParamValueQueueTrait for Turn {
 
     unsafe fn addPoint(&self, _offset: int32, value: ParamValue, index: *mut int32) -> tresult {
         self.becomes(value);
+
         if !index.is_null() {
             *index = 0;
         }
@@ -98,6 +99,7 @@ impl Turns {
     pub fn take_in(&self) {
         let asked: Vec<(ParamID, ParamValue)> = std::mem::take(&mut *open(&self.asked));
         let mut held = open(&self.held);
+
         for (id, value) in asked {
             hold(&mut held, id, value);
         }
@@ -135,6 +137,7 @@ impl IParameterChangesTrait for Turns {
         let mut held = open(&self.held);
         hold(&mut held, *id, 0.0);
         let Some(at) = held.iter().position(|kept| kept.id == *id) else { return std::ptr::null_mut() };
+
         if !index.is_null() {
             *index = at as int32;
         }
@@ -209,8 +212,10 @@ mod tests {
             }
         });
         let mut heard = std::collections::HashMap::new();
+
         while !editing.is_finished() || turns.waiting() {
             turns.take_in();
+
             for (id, value) in seen_by_the_plugin(&turns) {
                 heard.insert(id, value);
             }
@@ -218,6 +223,7 @@ mod tests {
         }
         editing.join().expect("the editor thread finished");
         turns.take_in();
+
         for (id, value) in seen_by_the_plugin(&turns) {
             heard.insert(id, value);
         }

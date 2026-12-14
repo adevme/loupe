@@ -22,6 +22,7 @@ fn unit_of(target: Target) -> Unit {
 fn signed(number: f32, places: usize) -> String {
     let shown = format!("{:.*}", places, number.abs());
     let zero = shown.chars().all(|c| c == '0' || c == '.');
+
     if zero {
         shown
     } else if number < 0.0 {

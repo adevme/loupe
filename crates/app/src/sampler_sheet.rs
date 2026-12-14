@@ -34,6 +34,7 @@ impl canvas::Program<Message> for Wave<'_> {
             Some(sample) => {
                 let columns = size.width.max(1.0) as usize;
                 let per = sample.frames.len() as f32 / columns as f32;
+
                 for x in 0..columns {
                     let from = (x as f32 * per) as usize;
                     let to = (((x + 1) as f32 * per) as usize).max(from + 1);
@@ -97,6 +98,7 @@ impl App {
 
     pub(crate) fn load_sample(&mut self, track: TrackId, path: PathBuf) -> Task<Message> {
         self.loading += 1;
+
         if let Some(kept) = self.project.sources.iter().find(|kept| kept.path == path && !kept.frames.is_empty()) {
             return Task::done(Message::SampleLoaded(track, Ok(kept.clone())));
         }

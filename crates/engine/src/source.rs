@@ -39,6 +39,7 @@ impl Source {
 
     pub fn load(path: &Path, rate: u32) -> Result<Self, String> {
         let (frames, file_rate) = decode(path)?;
+
         if frames.is_empty() {
             return Err("the file has no audio in it".into());
         }
@@ -56,6 +57,7 @@ impl Source {
 
     pub fn peak(&self, from: usize, to: usize) -> (f32, f32) {
         let to = to.min(self.frames.len());
+
         if from >= to {
             return (0.0, 0.0);
         }
@@ -66,6 +68,7 @@ impl Source {
             Some(k) => {
                 let block = PEAK_BASE << (2 * k);
                 let last = to.div_ceil(block).min(self.peaks[k].len());
+
                 for p in &self.peaks[k][from / block..last] {
                     lo = lo.min(p[0]);
                     hi = hi.max(p[1]);
@@ -96,6 +99,7 @@ fn build_peaks(frames: &[[f32; 2]]) -> Vec<Vec<[f32; 2]>> {
             })
         })
         .collect();
+
     while level.len() > 1 {
         let next = level
             .chunks(4)
@@ -115,6 +119,7 @@ fn decode(path: &Path) -> Result<(Vec<[f32; 2]>, u32), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
+
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
@@ -142,6 +147,7 @@ fn decode(path: &Path) -> Result<(Vec<[f32; 2]>, u32), String> {
             Err(DecodeError::IoError(_)) | Err(DecodeError::ResetRequired) => break,
             Err(e) => return Err(e.to_string()),
         };
+
         if packet.track_id() != track_id {
             continue;
         }
@@ -155,6 +161,7 @@ fn decode(path: &Path) -> Result<(Vec<[f32; 2]>, u32), String> {
         rate = spec.rate;
         let channels = spec.channels.count();
         let needed = decoded.capacity() * channels;
+
         if buffer.as_ref().map_or(true, |b| b.capacity() < needed) {
             buffer = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
         }
@@ -166,6 +173,7 @@ fn decode(path: &Path) -> Result<(Vec<[f32; 2]>, u32), String> {
             [] => [0.0, 0.0],
         }));
     }
+
     if rate == 0 {
         return Err("the file does not say its sample rate".into());
     }
@@ -212,6 +220,7 @@ mod tests {
         file.write_all(&16u16.to_le_bytes()).unwrap();
         file.write_all(b"data").unwrap();
         file.write_all(&data_len.to_le_bytes()).unwrap();
+
         for s in &samples {
             file.write_all(&s.to_le_bytes()).unwrap();
         }

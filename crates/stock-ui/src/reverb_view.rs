@@ -58,6 +58,7 @@ impl canvas::Program<Change> for Decay<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
         let look = self.editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -83,6 +84,7 @@ impl canvas::Program<Change> for Decay<'_> {
         }
         let mut mark = 0.0;
         let step = top / 4.0;
+
         while mark <= top + 0.001 {
             let y = y_of(mark);
             guide(&mut frame, Point::new(left, y), width, if mark == 0.0 { look.grid_strong } else { look.grid });
@@ -95,6 +97,7 @@ impl canvas::Program<Change> for Decay<'_> {
         frame.stroke(&line, Stroke::default().with_color(fade(look.accent, 0.16)).with_width(7.0));
         frame.stroke(&line, Stroke::default().with_color(look.accent).with_width(2.0));
         put_text_in(&mut frame, "DECAY ACROSS THE SPECTRUM", Point::new(INSET + 8.0, INSET + 10.0), 9.5, look.text_dim, (0.0, 0.0), SEMIBOLD);
+
         if let Some(p) = cursor.position_in(bounds).filter(|p| p.x >= left && p.x <= right) {
             let hz = hz_at(p.x);
             let decay = decay_seconds(values, hz);

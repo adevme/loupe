@@ -52,6 +52,7 @@ impl App {
 
         let mut start = column![heading("START")].spacing(4);
         start = start.push(choice("Blank project".into(), "An empty song".into(), Message::NewBlank));
+
         for template in &self.templates {
             let note = "Template".to_string();
             start = start.push(removable(stem(template), note, Message::NewFromTemplate(template.clone()), Message::AskDeleteTemplate(template.clone())));
@@ -95,10 +96,12 @@ impl App {
             .padding(iced::Padding { top: PAGE_TOP, right: PAGE_SIDE, bottom: PAGE_SIDE, left: PAGE_SIDE })
             .height(Length::Fill);
         let mut whole = column![bar, rule(palette)];
+
         if let Some(banner) = self.audio_banner() {
             whole = whole.push(banner).push(rule(palette));
         }
         whole = whole.push(page);
+
         if let Some(status) = self.status() {
             whole = whole.push(status);
         }

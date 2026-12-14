@@ -49,6 +49,7 @@ pub fn round_at(at: f64, loop_range: Option<(f64, f64)>, end: f64, endless: bool
     if endless {
         return None;
     }
+
     if let Some((from, to)) = loop_range.filter(|(from, to)| (*from..*to).contains(&at)) {
         return Some((from, to));
     }
@@ -87,9 +88,11 @@ pub fn smooth(sight: Sight, was: f64, at: f64, round: Option<(f64, f64)>) -> f64
     let seen = sight.seen();
     let held = seen * HELD_AT;
     let on_screen = at - sight.scroll;
+
     if !(0.0..=seen).contains(&on_screen) {
         return jumped(at - held, seen, round);
     }
+
     if on_screen <= held {
         return sight.scroll;
     }
@@ -163,9 +166,11 @@ mod tests {
     fn smooth_keeps_the_playhead_exactly_in_the_middle_once_it_gets_there() {
         let mut scroll = 0.0;
         let mut was = 4.9;
+
         for step in 1..600 {
             let at = 4.9 + step as f64 * FRAME;
             scroll = smooth(sight(scroll, 100.0, 1000.0), was, at, None);
+
             if at > 5.0 {
                 assert!(close(at - scroll, 5.0), "frame {step} drifted to {}", at - scroll);
             }
@@ -196,6 +201,7 @@ mod tests {
         let mut scroll = 0.0;
         let mut was = 9.0;
         let mut last_place = f64::MAX;
+
         for step in 1..240 {
             let at = 9.0 + step as f64 * FRAME;
             let before = scroll;
@@ -231,8 +237,10 @@ mod tests {
         let round = Some((20.0, 60.0));
         let mut scroll = 40.0;
         let mut was = 45.0;
+
         for step in 1..900 {
             let at = 45.0 + step as f64 * FRAME;
+
             if at >= 60.0 {
                 break;
             }
@@ -249,8 +257,10 @@ mod tests {
         let mut scroll = 0.0;
         let mut was = 12.0;
         let mut settled = None;
+
         for step in 1..2_000 {
             let mut at = 12.0 + step as f64 * FRAME;
+
             while at >= 18.0 {
                 at -= 6.0;
             }
@@ -258,6 +268,7 @@ mod tests {
             scroll = smooth(sight(scroll, 100.0, 1000.0), was, at, round);
             assert!(scroll >= before, "the view went back at {at}");
             assert!((scroll..=scroll + 10.0).contains(&12.0) && (scroll..=scroll + 10.0).contains(&18.0), "the loop left the view");
+
             if step > 400 {
                 assert_eq!(scroll, *settled.get_or_insert(scroll), "still moving at {at}");
             }
@@ -328,6 +339,7 @@ mod tests {
             let width = 1001.0;
             let mut scroll = 0.0;
             let mut was = 0.0;
+
             for step in 1..2_000 {
                 let at = step as f64 * FRAME * 100.0 / zoom * 1.37;
                 let before = scroll;
@@ -335,9 +347,11 @@ mod tests {
                 let moved = (scroll - before) * zoom;
                 assert!((moved - moved.round()).abs() < 1e-6, "zoom {zoom} moved {moved} px");
                 assert!(moved >= 0.0, "zoom {zoom} went back");
+
                 if (at - scroll) * zoom > width * HELD_AT + 1.0 {
                     panic!("zoom {zoom} playhead at {} px", (at - scroll) * zoom);
                 }
+
                 if at * zoom > width {
                     assert!(((at - scroll) * zoom - width * HELD_AT).abs() <= 0.5 + 1e-6, "zoom {zoom} playhead at {} px", (at - scroll) * zoom);
                 }
@@ -353,17 +367,21 @@ mod tests {
         let mut was = from;
         let mut jumps = 0;
         let mut wraps = 0;
+
         for step in 1..(60 * 130) {
             let mut at = from + step as f64 * FRAME;
+
             while at >= to {
                 at -= to - from;
             }
+
             if at < was {
                 wraps += 1;
             }
             let round = round_at(at, Some((from, to)), 120.0, false);
             let before = scroll;
             scroll = Follow::Smooth.scroll(sight(scroll, 100.0, 1000.0), was, at, round);
+
             if (scroll - before).abs() * 100.0 > 3.0 {
                 jumps += 1;
                 assert!(at < was, "a jump of {} px away from a wrap at {at}", (scroll - before) * 100.0);

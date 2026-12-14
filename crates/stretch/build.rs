@@ -10,19 +10,24 @@ fn main() {
         .warnings(false)
         .flag_if_supported("-std=c++14")
         .flag_if_supported("/std:c++14");
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build.define("_USE_MATH_DEFINES", None).define("NOMINMAX", None);
     }
     let windows_gnu = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu");
+
     if windows_gnu {
         build.cpp_link_stdlib(None);
     }
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-lib=framework=Accelerate");
     }
     build.compile("rubberband");
+
     if windows_gnu {
         let found = std::process::Command::new(build.get_compiler().path()).arg("-print-file-name=libstdc++.a").output().ok();
+
         if let Some(dir) = found.and_then(|out| String::from_utf8(out.stdout).ok()).map(|path| std::path::PathBuf::from(path.trim())).and_then(|path| path.parent().map(std::path::Path::to_path_buf)) {
             println!("cargo:rustc-link-search=native={}", dir.display());
         }

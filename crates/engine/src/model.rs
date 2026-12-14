@@ -101,10 +101,12 @@ impl Clip {
 
     pub fn fade_level(&self, frames_into_clip: Frames) -> f32 {
         let mut level = 1.0;
+
         if frames_into_clip < self.fade_in.len {
             level *= self.fade_in.level(frames_into_clip as f32 / self.fade_in.len as f32);
         }
         let frames_left = self.len.saturating_sub(frames_into_clip + 1);
+
         if frames_left < self.fade_out.len {
             level *= self.fade_out.level(frames_left as f32 / self.fade_out.len as f32);
         }
@@ -498,8 +500,10 @@ impl Project {
         let base = self.tracks[t].clips.remove(i);
         let available = base.audio_len();
         let mut at = i;
+
         for (lane, offset) in offsets.iter().enumerate() {
             let Ok(offset) = Frames::try_from(*offset) else { continue };
+
             if erased.contains(&lane) || (available > 0 && offset >= available) {
                 continue;
             }
@@ -526,6 +530,7 @@ impl Project {
                 let t = self.track_index(track)?;
                 let parent = self.tracks[t].parent;
                 self.tracks.remove(t);
+
                 for other in &mut self.tracks {
                     if other.parent == Some(track) {
                         other.parent = parent;
@@ -537,6 +542,7 @@ impl Project {
             Command::RenameTrack { track, name } => {
                 let t = self.track_index(track)?;
                 let name = name.trim();
+
                 if name.is_empty() {
                     return Err(CommandError::InvalidValue);
                 }
@@ -552,6 +558,7 @@ impl Project {
                 let t = self.track_index(track)?;
                 let mut copy = self.tracks[t].clone();
                 copy.id = TrackId(self.fresh());
+
                 for clip in &mut copy.clips {
                     clip.id = ClipId(self.fresh());
                 }
@@ -575,6 +582,7 @@ impl Project {
             }
             Command::SetTrackPan { track, pan } => {
                 let t = self.track_index(track)?;
+
                 if !pan.is_finite() || !(-1.0..=1.0).contains(&pan) {
                     return Err(CommandError::InvalidValue);
                 }
@@ -603,6 +611,7 @@ impl Project {
             }
             Command::SetTrackInput { track, input } => {
                 let t = self.track_index(track)?;
+
                 if !input.is_valid() {
                     return Err(CommandError::InvalidValue);
                 }
@@ -641,6 +650,7 @@ impl Project {
             }
             Command::PasteClip { track, mut clip } => {
                 let t = self.track_index(track)?;
+
                 if clip.len == 0 {
                     return Err(CommandError::InvalidValue);
                 }
@@ -654,6 +664,7 @@ impl Project {
             }
             Command::AddNotesClip { track, name, start, len, notes } => {
                 let t = self.track_index(track)?;
+
                 if len == 0 {
                     return Err(CommandError::InvalidValue);
                 }
@@ -681,6 +692,7 @@ impl Project {
             Command::SetNotes { clip, notes } => {
                 let (t, i) = self.locate(clip)?;
                 let target = &mut self.tracks[t].clips[i];
+
                 if target.notes.is_none() {
                     return Err(CommandError::InvalidValue);
                 }
@@ -694,6 +706,7 @@ impl Project {
             }
             Command::SetSample { track, sample } => {
                 let t = self.track_index(track)?;
+
                 if let Some(source) = &sample {
                     self.keep(source);
                 }
@@ -703,6 +716,7 @@ impl Project {
             Command::MoveClip { clip, track, start } => {
                 let to = self.track_index(track)?;
                 let (from, i) = self.locate(clip)?;
+
                 if from == to {
                     self.tracks[from].clips[i].start = start;
                 } else {
@@ -719,6 +733,7 @@ impl Project {
                 let (t, i) = self.locate(clip)?;
                 let id = ClipId(self.fresh());
                 let left = &mut self.tracks[t].clips[i];
+
                 if at <= left.start || at >= left.end() {
                     return Err(CommandError::SplitOutsideClip);
                 }
@@ -746,6 +761,7 @@ impl Project {
                 let target = &mut self.tracks[t].clips[i];
                 let available = if target.source.frames.is_empty() { 0 } else { target.audio_len() };
                 let len = if available == 0 { len } else { len.min(available.saturating_sub(offset)) };
+
                 if len == 0 {
                     return Err(CommandError::InvalidValue);
                 }
@@ -758,6 +774,7 @@ impl Project {
             Command::SetClipLane { clip, lane, on } => {
                 let (t, i) = self.locate(clip)?;
                 let target = &mut self.tracks[t].clips[i];
+
                 if target.notes.is_some() {
                     return Err(CommandError::InvalidValue);
                 }
@@ -768,6 +785,7 @@ impl Project {
             Command::SetStretch { clip, stretch } => {
                 let (t, i) = self.locate(clip)?;
                 let target = &mut self.tracks[t].clips[i];
+
                 if target.notes.is_some() || !stretch.is_finite() || !(loupe_stretch::SHORTEST..=loupe_stretch::LONGEST).contains(&stretch) {
                     return Err(CommandError::InvalidValue);
                 }
@@ -777,6 +795,7 @@ impl Project {
                 target.len = len;
                 target.fade_in.len = ((target.fade_in.len as f64 * scale).round() as Frames).min(len);
                 target.fade_out.len = ((target.fade_out.len as f64 * scale).round() as Frames).min(len - target.fade_in.len);
+
                 if stretch != target.stretch {
                     target.stretch = stretch;
                     target.stretched = None;
@@ -815,6 +834,7 @@ impl Project {
                     Edge::Out => target.fade_in.len,
                 };
                 let curve_is_valid = fade.curve.is_finite() && (-1.0..=1.0).contains(&fade.curve);
+
                 if !curve_is_valid || fade.len + other > target.len {
                     return Err(CommandError::InvalidValue);
                 }
@@ -834,8 +854,10 @@ impl Project {
             }
             Command::SetTrackParent { track, parent } => {
                 let t = self.track_index(track)?;
+
                 if let Some(parent) = parent {
                     self.track_index(parent)?;
+
                     if parent == track || self.descends_from(parent, track) {
                         return Err(CommandError::InvalidValue);
                     }
@@ -850,13 +872,16 @@ impl Project {
             }
             Command::MoveTrack { track, to, parent } => {
                 let from = self.track_index(track)?;
+
                 if let Some(parent) = parent {
                     self.track_index(parent)?;
+
                     if parent == track || self.descends_from(parent, track) {
                         return Err(CommandError::InvalidValue);
                     }
                 }
                 let span = self.run_from(from);
+
                 if to > from && to < from + span {
                     return Err(CommandError::InvalidValue);
                 }
@@ -865,6 +890,7 @@ impl Project {
                     true => (to - span).min(self.tracks.len()),
                     false => to.min(self.tracks.len()),
                 };
+
                 for (step, one) in moved.into_iter().enumerate() {
                     self.tracks.insert(landing + step, one);
                 }
@@ -880,13 +906,16 @@ impl Project {
             Command::AddSend { from, to } => {
                 let f = self.track_index(from)?;
                 self.track_index(to)?;
+
                 if from == to {
                     return Err(CommandError::InvalidValue);
                 }
+
                 if self.tracks[f].sends.iter().any(|send| send.to == to) {
                     return Err(CommandError::InvalidValue);
                 }
                 self.tracks[f].sends.push(Send { to, gain: 1.0, pre_fader: false, sidechain: false });
+
                 if self.feeds_back() {
                     self.tracks[f].sends.pop();
                     return Err(CommandError::InvalidValue);
@@ -979,6 +1008,7 @@ impl Project {
             Command::RemoveClipFx { clip, slot } => {
                 let (t, i) = self.locate(clip)?;
                 let chain = &mut self.tracks[t].clips[i].fx;
+
                 if slot >= chain.len() {
                     return Err(CommandError::InvalidValue);
                 }
@@ -988,6 +1018,7 @@ impl Project {
             Command::MoveClipFx { clip, slot, to } => {
                 let (t, i) = self.locate(clip)?;
                 let chain = &mut self.tracks[t].clips[i].fx;
+
                 if slot >= chain.len() || to >= chain.len() {
                     return Err(CommandError::InvalidValue);
                 }
@@ -1020,6 +1051,7 @@ impl Project {
             }
             Command::RemoveFx { track, slot } => {
                 let t = self.track_index(track)?;
+
                 if slot >= self.tracks[t].fx.len() {
                     return Err(CommandError::InvalidValue);
                 }
@@ -1029,6 +1061,7 @@ impl Project {
             Command::MoveFx { track, slot, to } => {
                 let t = self.track_index(track)?;
                 let chain = &mut self.tracks[t].fx;
+
                 if slot >= chain.len() || to >= chain.len() {
                     return Err(CommandError::InvalidValue);
                 }
@@ -1189,6 +1222,7 @@ impl Project {
 
     pub fn heard_in_solo(&self, track: TrackId) -> bool {
         let mut at = self.track(track);
+
         for _ in 0..=self.tracks.len() {
             match at {
                 Some(found) if found.solo => return true,
@@ -1202,8 +1236,10 @@ impl Project {
     pub fn depth_of(&self, track: TrackId) -> usize {
         let mut depth = 0;
         let mut at = self.tracks.iter().find(|t| t.id == track).and_then(|t| t.parent);
+
         while let Some(id) = at {
             depth += 1;
+
             if depth > self.tracks.len() {
                 break;
             }
@@ -1217,6 +1253,7 @@ impl Project {
             return 0;
         };
         let mut span = 1;
+
         while let Some(next) = self.tracks.get(at + span) {
             if !self.descends_from(next.id, head) {
                 break;
@@ -1229,11 +1266,13 @@ impl Project {
     pub fn descends_from(&self, track: TrackId, ancestor: TrackId) -> bool {
         let mut at = self.tracks.iter().find(|t| t.id == track).and_then(|t| t.parent);
         let mut steps = 0;
+
         while let Some(id) = at {
             if id == ancestor {
                 return true;
             }
             steps += 1;
+
             if steps > self.tracks.len() {
                 return true;
             }
@@ -1249,6 +1288,7 @@ impl Project {
     pub fn render_order(&self) -> Option<Vec<TrackId>> {
         let mut waiting: Vec<TrackId> = self.tracks.iter().map(|t| t.id).collect();
         let mut done: Vec<TrackId> = Vec::with_capacity(waiting.len());
+
         while !waiting.is_empty() {
             let ready: Vec<TrackId> = waiting
                 .iter()
@@ -1266,6 +1306,7 @@ impl Project {
                     })
                 })
                 .collect();
+
             if ready.is_empty() {
                 return None;
             }
@@ -1287,12 +1328,14 @@ impl Project {
 
     fn locate(&self, id: ClipId) -> Result<(usize, usize), CommandError> {
         let mut looked = 0;
+
         for (t, track) in self.tracks.iter().enumerate().rev() {
             looked += 1;
             let hit = track.clips.iter().rposition(|c| {
                 looked += 1;
                 c.id == id
             });
+
             if let Some(i) = hit {
                 looked_at(looked);
                 return Ok((t, i));
@@ -1305,6 +1348,7 @@ impl Project {
 
 fn tidy(mut notes: Vec<Note>) -> Vec<Note> {
     notes.retain(|note| note.len > 0 && note.key <= crate::instrument::HIGHEST_KEY && note.velocity.is_finite());
+
     for note in &mut notes {
         note.velocity = note.velocity.clamp(0.0, 1.0);
     }
@@ -1351,11 +1395,13 @@ mod tests {
             ]
         );
         assert_eq!(InputChannels::every(1), [InputChannels::Mono(0)]);
+
         for choice in InputChannels::every(8) {
             assert_eq!(InputChannels::from_text(&choice.text()), Some(choice));
         }
         assert_eq!(InputChannels::Stereo(2).name(), "Inputs 3+4");
         assert_eq!(InputChannels::Mono(1).name(), "Input 2");
+
         for bad in ["0", "", "x", "2+3", "1+3", "3+2", "70000"] {
             assert_eq!(InputChannels::from_text(bad), None, "{bad}");
         }
@@ -1403,6 +1449,7 @@ mod tests {
         p.apply(Command::SetStretch { clip, stretch: 1.0 }).unwrap();
         let c = p.clip(clip).unwrap();
         assert_eq!((c.offset, c.len, c.audio().len()), (100, 800, 1000));
+
         for bad in [0.0, -1.0, f64::NAN, 100.0] {
             assert_eq!(p.apply(Command::SetStretch { clip, stretch: bad }), Err(CommandError::InvalidValue));
         }
@@ -1423,6 +1470,7 @@ mod tests {
     #[test]
     fn split_outside_the_clip_is_refused() {
         let (mut p, _, clip) = project_with_clip(1000);
+
         for at in [0, 100, 1100, 5000] {
             assert_eq!(
                 p.apply(Command::SplitClip { clip, at }).unwrap_err(),
@@ -1471,6 +1519,7 @@ mod tests {
 
 fn named(name: String) -> Result<String, CommandError> {
     let tidy: String = name.trim().chars().filter(|letter| !letter.is_control()).collect();
+
     if tidy.is_empty() || tidy.chars().count() > 64 {
         return Err(CommandError::InvalidValue);
     }

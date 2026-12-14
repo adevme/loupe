@@ -62,6 +62,7 @@ pub fn font(name: &str) -> Font {
 pub fn code(name: &str, value: &str) -> Result<char, String> {
     if built_in(name).is_none() {
         let known: Vec<&str> = BUILT_IN.iter().map(|(name, _)| *name).collect();
+
         return Err(format!("\"{name}\" is not an icon; the icons are {}", known.join(", ")));
     }
     let digits = value.strip_prefix("U+").or_else(|| value.strip_prefix("u+")).unwrap_or(value);

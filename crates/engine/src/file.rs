@@ -246,19 +246,23 @@ impl SavedProject {
 
     pub fn to_text(&self) -> String {
         let mut out = format!("{HEADER}\nsaved_by {}\nrate {}\nbpm {}\nmaster {}\nmaster_muted {}\nmaster_fxon {}\nmonitor_fxon {}\n", env!("CARGO_PKG_VERSION"), self.rate, self.bpm, self.master, self.master_muted as u8, self.master_fx_on as u8, self.monitor_fx_on as u8);
+
         for path in &self.sources {
             out.push_str(&format!("source {}\n", path.display()));
         }
+
         for fx in &self.master_fx {
             let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
             out.push_str(&format!("masterfxpath {}\n", fx.path.display()));
             out.push_str(&format!("masterfx index={} bypass={} mix={} state={state} name={}\n", fx.index, fx.bypassed as u8, fx.mix, fx.name));
         }
+
         for fx in &self.monitor_fx {
             let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
             out.push_str(&format!("monitorfxpath {}\n", fx.path.display()));
             out.push_str(&format!("monitorfx index={} bypass={} mix={} state={state} name={}\n", fx.index, fx.bypassed as u8, fx.mix, fx.name));
         }
+
         for track in &self.tracks {
             let colour = track.colour.map_or("-".to_string(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
             let height = track.height.map_or("-".to_string(), |h| h.to_string());
@@ -268,9 +272,11 @@ impl SavedProject {
                 "track gain={} muted={} pan={} solo={} keys={} colour={colour} height={height} parent={parent} collapsed={} hidden={} instrument={} sample={sample} print={} takesopen={} input={} fxon={} meter={} name={}\n",
                 track.gain, track.muted as u8, track.pan, track.solo as u8, track.records_notes as u8, track.collapsed as u8, track.hidden as u8, instrument_text(&track.instrument), track.print_takes as u8, track.takes_open as u8, track.input.text(), track.fx_on as u8, track.meter.key(), track.name
             ));
+
             for (to, gain, pre, side) in &track.sends {
                 out.push_str(&format!("send to={to} gain={gain} pre={} side={}\n", *pre as u8, *side as u8));
             }
+
             for fx in &track.fx {
                 out.push_str(&format!("fxpath {}\n", fx.path.display()));
                 let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
@@ -279,6 +285,7 @@ impl SavedProject {
                     fx.index, fx.bypassed as u8, fx.record as u8, fx.mix, fx.name
                 ));
             }
+
             for clip in &track.clips {
                 let opening = match &clip.notes {
                     Some(_) => "notes".to_string(),
@@ -302,12 +309,15 @@ impl SavedProject {
                     },
                     clip.notes.as_ref().map_or(String::new(), |(name, _)| format!(" name={name}"))
                 ));
+
                 if let Some(called) = &clip.called {
                     out.push_str(&format!("clipname {called}\n"));
                 }
+
                 for note in clip.notes.iter().flat_map(|(_, notes)| notes) {
                     out.push_str(&format!("note key={} start={} len={} velocity={}\n", note.key, note.start, note.len, note.velocity));
                 }
+
                 for fx in &clip.fx {
                     out.push_str(&format!("clipfxpath {}\n", fx.path.display()));
                     let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
@@ -315,6 +325,7 @@ impl SavedProject {
                 }
             }
         }
+
         for shape in &self.envelopes {
             let armed = match shape.armed {
                 Some(crate::envelope::Mode::Touch) => "touch",
@@ -329,6 +340,7 @@ impl SavedProject {
                 shape.lowest,
                 shape.highest
             ));
+
             for point in &shape.points {
                 out.push_str(&format!("point at={} value={} shape={}\n", point.at, point.value, shape_text(point.shape)));
             }
@@ -345,6 +357,7 @@ impl SavedProject {
         let mut saved =
             Self { saved_by: None, skipped: Vec::new(), rate: 0, bpm: 120.0, master: 1.0, master_muted: false, master_fx: Vec::new(), master_fx_on: true, monitor_fx: Vec::new(), monitor_fx_on: true, sources: Vec::new(), tracks: Vec::new(), envelopes: Vec::new() };
         let mut held: Option<PathBuf> = None;
+
         for (number, line) in lines.filter(|(_, line)| !line.is_empty()) {
             let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
             let bad = |what: &str| format!("line {number}: {what}");
@@ -410,15 +423,18 @@ impl SavedProject {
                         state,
                         record: fields.get("rec") == Some(&"1"),
                     };
+
                     if kind == "masterfx" {
                         saved.master_fx.push(fx);
                         continue;
                     }
+
                     if kind == "monitorfx" {
                         saved.monitor_fx.push(fx);
                         continue;
                     }
                     let track = saved.tracks.last_mut().ok_or_else(|| bad("a plugin before any track"))?;
+
                     if kind == "clipfx" {
                         track.clips.last_mut().ok_or_else(|| bad("a clip plugin before any clip"))?.fx.push(fx);
                     } else {
@@ -502,6 +518,7 @@ impl SavedProject {
                         lane_on: fields.get("laneon").is_some_and(|text| *text == "1"),
                         called: None,
                     };
+
                     if clip.notes.is_none() && clip.source >= saved.sources.len() {
                         return Err(bad("the clip points at audio the file does not list"));
                     }
@@ -514,6 +531,7 @@ impl SavedProject {
                 }
             }
         }
+
         if saved.rate == 0 {
             return Err("the file does not say its sample rate".into());
         }
@@ -527,24 +545,31 @@ impl SavedProject {
         let mut heights = Vec::new();
         let _ = project.apply(Command::SetBpm(self.bpm));
         let _ = project.apply(Command::SetMasterGain(self.master));
+
         if self.master_muted {
             let _ = project.apply(Command::ToggleMasterMute);
         }
+
         if !self.master_fx_on {
             let _ = project.apply(Command::BypassMasterChain { bypassed: true });
         }
+
         for source in sources {
             let _ = project.apply(Command::AddSource(source.clone()));
         }
+
         for fx in &self.master_fx {
             let _ = project.apply(Command::AddMasterFx(live_fx(fx)));
         }
+
         for fx in &self.monitor_fx {
             let _ = project.apply(Command::AddMonitorFx(live_fx(fx)));
         }
+
         if !self.monitor_fx_on {
             let _ = project.apply(Command::BypassMonitorChain { bypassed: true });
         }
+
         for saved in &self.tracks {
             let Ok(Outcome::Track(track)) = project.apply(Command::AddTrack { name: saved.name.clone() }) else {
                 continue;
@@ -560,12 +585,15 @@ impl SavedProject {
             let _ = project.apply(Command::SetTrackMeter { track, point: saved.meter });
             let _ = project.apply(Command::SetTrackColour { track, colour: saved.colour });
             let _ = project.apply(Command::SetInstrument { track, instrument: saved.instrument });
+
             if let Some(sample) = saved.sample.and_then(|index| sources.get(index)) {
                 let _ = project.apply(Command::SetSample { track, sample: Some(sample.clone()) });
             }
+
             if let Some(height) = saved.height {
                 heights.push((track, height));
             }
+
             for clip in &saved.clips {
                 let placed = match (&clip.notes, sources.get(clip.source)) {
                     (Some((name, notes)), _) => Command::AddNotesClip {
@@ -581,6 +609,7 @@ impl SavedProject {
                 let Ok(Outcome::Clip(id)) = project.apply(placed) else {
                     continue;
                 };
+
                 if clip.stretch != 1.0 {
                     let _ = project.apply(Command::SetStretch { clip: id, stretch: clip.stretch });
                 }
@@ -588,6 +617,7 @@ impl SavedProject {
                 let _ = project.apply(trimmed);
                 let _ = project.apply(Command::SetClipGain { clip: id, gain: clip.gain });
                 let _ = project.apply(Command::SetClipMuted { clip: id, muted: clip.muted });
+
                 if clip.called.is_some() {
                     let _ = project.apply(Command::RenameClip { clip: id, name: clip.called.clone() });
                 }
@@ -595,16 +625,20 @@ impl SavedProject {
                     let offset = rescale(clip.offset) as i64;
                     clip.takes.iter().map(|shift| offset + shift.signum() * rescale(shift.unsigned_abs()) as i64).collect()
                 });
+
                 if let Some(offsets) = old_takes {
                     old_stacks.push((id, offsets, clip.take, clip.muted_takes.clone(), clip.erased_takes.clone()));
                 }
+
                 if clip.lane.is_some() {
                     let _ = project.apply(Command::SetClipLane { clip: id, lane: clip.lane, on: clip.lane_on });
                 }
+
                 for (edge, fade) in [(Edge::In, clip.fade_in), (Edge::Out, clip.fade_out)] {
                     let fade = Fade { len: rescale(fade.len), curve: fade.curve };
                     let _ = project.apply(Command::SetClipFade { clip: id, edge, fade });
                 }
+
                 for fx in &clip.fx {
                     let added = crate::model::Fx {
                         mix: fx.mix,
@@ -621,32 +655,40 @@ impl SavedProject {
         }
         let ids: Vec<_> = project.tracks.iter().map(|t| t.id).collect();
         let mut clip_ids: HashMap<(usize, usize), crate::model::ClipId> = HashMap::new();
+
         for (at, found) in project.tracks.iter().enumerate() {
             for (which, clip) in found.clips.iter().enumerate() {
                 clip_ids.insert((at, which), clip.id);
             }
         }
+
         for (saved, track) in self.tracks.iter().zip(&ids) {
             if let Some(parent) = saved.parent.and_then(|p| ids.get(p)) {
                 let _ = project.apply(Command::SetTrackParent { track: *track, parent: Some(*parent) });
             }
+
             if saved.collapsed {
                 let _ = project.apply(Command::ToggleCollapsed(*track));
             }
+
             if saved.hidden {
                 let _ = project.apply(Command::SetTrackHidden { track: *track, hidden: true });
             }
+
             if !saved.fx_on {
                 let _ = project.apply(Command::BypassChain { track: *track, bypassed: true });
             }
+
             for (to, gain, pre, side) in &saved.sends {
                 let Some(to) = ids.get(*to) else { continue };
+
                 if project.apply(Command::AddSend { from: *track, to: *to }).is_ok() {
                     let _ = project.apply(Command::SetSendGain { from: *track, to: *to, gain: *gain });
                     let _ = project.apply(Command::SetSendPreFader { from: *track, to: *to, pre_fader: *pre });
                     let _ = project.apply(Command::SetSendSidechain { from: *track, to: *to, sidechain: *side });
                 }
             }
+
             for fx in &saved.fx {
                 let added = crate::model::Fx {
                     mix: fx.mix,
@@ -660,6 +702,7 @@ impl SavedProject {
                 let _ = project.apply(Command::AddFx { track: *track, fx: added });
             }
         }
+
         for shape in &self.envelopes {
             let target = match shape.target {
                 SavedTarget::Master => Some(crate::envelope::Target::MasterGain),
@@ -679,20 +722,24 @@ impl SavedProject {
                 }
             };
             let Some(target) = target else { continue };
+
             if project.apply(Command::AddEnvelope { target }).is_err() {
                 continue;
             }
             let _ = project.apply(Command::ClearPoints { target, from: 0, to: Frames::MAX });
+
             for point in &shape.points {
                 let point = crate::envelope::Point { at: rescale(point.at), ..*point };
                 let _ = project.apply(Command::PutPoint { target, point });
             }
             let _ = project.apply(Command::ArmEnvelope { target, mode: shape.armed });
             let _ = project.apply(Command::ShowEnvelopeLane { target, open: shape.lane_open });
+
             if shape.lane_height.is_some() {
                 let _ = project.apply(Command::SizeEnvelopeLane { target, height: shape.lane_height });
             }
         }
+
         for (clip, offsets, active, muted, erased) in old_stacks {
             let _ = project.spread_takes(clip, &offsets, active, &muted, &erased);
         }
@@ -723,12 +770,14 @@ fn instrument_from(text: &str) -> Option<Instrument> {
     if text == "drums" {
         return Some(Instrument::Drums);
     }
+
     if let Some(rest) = text.strip_prefix("sampler:") {
         let parts: Vec<&str> = rest.split(':').collect();
         let [root, tune, attack, release, one_shot, keytrack] = parts.as_slice() else {
             return None;
         };
         let positive = |text: &str| text.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+
         return Some(Instrument::Sampler(Sampler {
             root: root.parse::<u8>().ok().filter(|key| *key <= crate::instrument::HIGHEST_KEY)?,
             tune: tune.parse::<f32>().ok().filter(|n| n.is_finite())?.clamp(-48.0, 48.0),
@@ -753,6 +802,7 @@ fn instrument_from(text: &str) -> Option<Instrument> {
 
 pub(crate) fn hex_of(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
+
     for byte in bytes {
         out.push(char::from_digit((byte >> 4) as u32, 16).unwrap_or('0'));
         out.push(char::from_digit((byte & 15) as u32, 16).unwrap_or('0'));
@@ -766,6 +816,7 @@ pub(crate) fn bytes_of(text: &str) -> Option<Vec<u8>> {
     }
     let raw = text.as_bytes();
     let mut out = Vec::with_capacity(text.len() / 2);
+
     for pair in raw.chunks(2) {
         let two = std::str::from_utf8(pair).ok()?;
         out.push(u8::from_str_radix(two, 16).ok()?);
@@ -783,6 +834,7 @@ fn number_in(fields: &HashMap<&str, &str>, key: &str) -> Option<f32> {
 
 fn colour_from(value: &str) -> Option<[u8; 3]> {
     let digits = value.strip_prefix('#')?;
+
     if digits.len() != 6 {
         return None;
     }
@@ -933,6 +985,7 @@ mod routing_round_trip {
         let (back, _) = SavedProject::parse(&text).unwrap().build(&sources, 48_000);
         let clips = &back.tracks[0].clips;
         assert_eq!(clips.len(), 3, "each take should be its own clip");
+
         for (lane, clip) in clips.iter().enumerate() {
             assert_eq!(clip.lane, Some(lane));
             assert_eq!((clip.start, clip.len, clip.offset), (500, 1_000, lane as Frames * 1_000), "take {lane} moved");
@@ -960,6 +1013,7 @@ mod routing_round_trip {
         assert_eq!(quiet, 2, "an older Loupe would play the takes on top of each other");
         let sources = vec![p.sources[0].clone()];
         let (back, _) = SavedProject::parse(&text).unwrap().build(&sources, 48_000);
+
         for (was, now) in p.tracks[0].clips.iter().zip(&back.tracks[0].clips) {
             assert_eq!((now.lane, now.lane_on, now.muted, now.start, now.len, now.stretch), (was.lane, was.lane_on, was.muted, was.start, was.len, was.stretch));
         }
@@ -1031,6 +1085,7 @@ mod routing_round_trip {
     #[test]
     fn each_tracks_meter_point_comes_back_and_old_songs_meter_after_the_fader() {
         let mut p = Project::new(48_000);
+
         for (name, point) in [("Vox", MeterPoint::PreFx), ("Hook", MeterPoint::PostFx), ("Bass", MeterPoint::PostFader)] {
             let Ok(Outcome::Track(track)) = p.apply(Command::AddTrack { name: name.into() }) else { panic!() };
             assert_eq!(p.tracks.last().unwrap().meter, MeterPoint::PostFader, "a new track meters after its fader");
@@ -1539,16 +1594,19 @@ mod opening_a_big_song {
     fn a_song_of(tracks: usize, clips_per_track: usize) -> (Project, Vec<Arc<Source>>) {
         let mut project = Project::new(48_000);
         let mut sources = Vec::new();
+
         for which in 0..4 {
             let source = Arc::new(Source::from_frames(format!("take {which}"), vec![[0.1, -0.1]; 4_000]));
             sources.push(Arc::clone(&source));
             project.apply(Command::AddSource(source)).unwrap();
         }
+
         for at in 0..tracks {
             let Ok(Outcome::Track(track)) = project.apply(Command::AddTrack { name: format!("Track {at}") }) else {
                 panic!("no track")
             };
             project.apply(Command::SetTrackGain { track, gain: 0.8 }).unwrap();
+
             for piece in 0..clips_per_track {
                 let source = Arc::clone(&sources[piece % sources.len()]);
                 let start = (at * clips_per_track + piece) as Frames * 1_000;

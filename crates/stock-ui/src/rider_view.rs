@@ -69,6 +69,7 @@ impl canvas::Program<Change> for Ride<'_> {
         let editor = self.editor;
         let look = editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -99,10 +100,13 @@ fn draw_ride(frame: &mut canvas::Frame, size: Size, look: &Look, moments: &[Mome
     let width = (size.width - label_room).max(1.0);
     let middle = size.height / 2.0;
     let per_db = (middle - INSET - 6.0) / WIDEST_RIDE_DB;
+
     for step in 1..=4 {
         let away = step as f32 * 6.0 * per_db;
+
         for (y, db) in [(middle - away, step as f32 * 6.0), (middle + away, -(step as f32) * 6.0)] {
             guide(frame, Point::new(0.0, y), width, look.grid);
+
             if step % 2 == 0 {
                 axis_text(frame, &format!("{db:+.0}"), Point::new(size.width - 2.0, y), look, (1.0, 0.5));
             }

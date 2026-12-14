@@ -133,6 +133,7 @@ impl Preview {
         let mut multiband = Multiband::new();
         let mut tune = Tune::new();
         let mut key = KeyListener::new();
+
         for effect in [&mut eq as &mut dyn Effect, &mut compressor, &mut limiter, &mut delay, &mut reverb, &mut deesser, &mut saturation, &mut chorus, &mut transient, &mut gate, &mut meter, &mut multiband, &mut tune, &mut key] {
             effect.prepare(RATE);
             effect.set_tempo(BPM);
@@ -178,6 +179,7 @@ impl Preview {
             look,
         };
         let mut preview = preview;
+
         if std::env::var_os("PREVIEW_BANDS").is_some() {
             use loupe_stock::{dynamic_knob, knob, BandShape, Dynamic, Knob};
             let bands = [
@@ -185,8 +187,10 @@ impl Preview {
                 (2, BandShape::Bell, 380.0, -3.5, 2.0, false),
                 (0, BandShape::Bell, 2500.0, 4.0, 1.2, true),
             ];
+
             for (band, shape, hz, gain, q, dynamic) in bands {
                 let changes = vec![(knob(band, Knob::On), 1.0), (knob(band, Knob::Shape), shape.index()), (knob(band, Knob::Freq), hz), (knob(band, Knob::Gain), gain), (knob(band, Knob::Q), q), (dynamic_knob(band, Dynamic::On), if dynamic { 1.0 } else { 0.0 })];
+
                 for (index, value) in preview.eq_editor.update(EqMessage::Add { band, changes }) {
                     preview.eq.set(index, value);
                 }
@@ -246,6 +250,7 @@ impl Preview {
                     15 => self.doubler_editor.update(change),
                     _ => self.denoise_editor.update(change),
                 };
+
                 for (index, value) in changes {
                     self.effect().set(index, value);
                 }

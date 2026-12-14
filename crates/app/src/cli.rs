@@ -46,6 +46,7 @@ pub fn asked_for(args: &[String]) -> Asked {
         "bench" => match &args[1..] {
             [project, rest @ ..] => {
                 let mut got = [256.0, 10.0, 0.0, 0.0];
+
                 for (slot, text) in got.iter_mut().zip(rest) {
                     match text.parse::<f64>() {
                         Ok(number) if number >= 0.0 => *slot = number,
@@ -59,6 +60,7 @@ pub fn asked_for(args: &[String]) -> Asked {
         "render" => {
             let mut stems = false;
             let mut places: Vec<&String> = Vec::new();
+
             for arg in &args[1..] {
                 match arg.as_str() {
                     "--stems" => stems = true,
@@ -90,6 +92,7 @@ fn speak_to_the_shell() {
     const UNKNOWN: u32 = 0;
     unsafe {
         let already = GetStdHandle(STD_OUTPUT);
+
         if already != 0 && already != -1 && GetFileType(already) != UNKNOWN {
             return;
         }
@@ -177,6 +180,7 @@ fn listed(project: &Project) -> String {
         chain_of(&project.master_fx),
     ]);
     let mut widths: Vec<usize> = HEADINGS.iter().map(|heading| heading.chars().count()).collect();
+
     for row in &rows {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = (*width).max(cell.chars().count());
@@ -184,6 +188,7 @@ fn listed(project: &Project) -> String {
     }
     let mut out = String::new();
     let headings: [String; 5] = HEADINGS.map(str::to_string);
+
     for row in std::iter::once(&headings).chain(rows.iter()) {
         out.push_str(&laid_out(row, &widths));
         out.push('\n');
@@ -193,6 +198,7 @@ fn listed(project: &Project) -> String {
 
 fn laid_out(row: &[String; 5], widths: &[usize]) -> String {
     let mut line = right(&row[0], widths[0]);
+
     for (cell, width) in row[1..].iter().zip(&widths[1..]) {
         line.push_str(GAP);
         line.push_str(&left(cell, *width));
@@ -236,9 +242,11 @@ fn chain_of(chain: &[Fx]) -> String {
 
 fn slot_text(fx: &Fx) -> String {
     let mut notes: Vec<String> = Vec::new();
+
     if fx.record {
         notes.push("rec".to_string());
     }
+
     if fx.mix != 1.0 {
         notes.push(format!("mix {:.0}%", fx.mix * 100.0));
     }
@@ -259,14 +267,17 @@ fn rendering(file: &Path, out: &Path, stems: bool) -> Result<Vec<PathBuf>, Strin
     let text = std::fs::read_to_string(file).map_err(|why| format!("{}: {why}", file.display()))?;
     let rate = SavedProject::parse(&text)?.rate;
     let opened = crate::files::read_text(&text, rate)?;
+
     for audio in opened.missing() {
         eprintln!("loupe: audio not found: {audio}");
     }
     let (project, _) = opened.build(rate);
     let until = project.length();
+
     if until == 0 {
         return Err("there is nothing on this project's timeline".into());
     }
+
     if !stems {
         if let Some(folder) = out.parent().filter(|folder| !folder.as_os_str().is_empty()) {
             std::fs::create_dir_all(folder).map_err(|why| format!("{}: {why}", folder.display()))?;
@@ -295,6 +306,7 @@ fn benching(file: &Path, frames: usize, seconds: f64, from: f64, pause: f64) -> 
     let text = std::fs::read_to_string(file).map_err(|why| format!("{}: {why}", file.display()))?;
     let rate = SavedProject::parse(&text)?.rate;
     let opened = crate::files::read_text(&text, rate)?;
+
     for audio in opened.missing() {
         eprintln!("loupe: audio not found: {audio}");
     }
@@ -306,6 +318,7 @@ fn benching(file: &Path, frames: usize, seconds: f64, from: f64, pause: f64) -> 
     let opening = Instant::now();
     opened_in_time(racks.as_mut())?;
     let opening = opening.elapsed();
+
     for (_, name, why) in racks.troubles() {
         eprintln!("loupe: {name}: {why}");
     }
@@ -330,6 +343,7 @@ fn benching(file: &Path, frames: usize, seconds: f64, from: f64, pause: f64) -> 
     let mut starts: Vec<(usize, usize, u64)> = Vec::new();
     let began = Instant::now();
     let mut pos = start;
+
     for cycle in 0..cycles {
         if cycle > 0 {
             racks.song_goes(loupe_engine::Song::where_it_is(&project, pos, false, false));
@@ -337,10 +351,12 @@ fn benching(file: &Path, frames: usize, seconds: f64, from: f64, pause: f64) -> 
             pos = start;
         }
         let cycle_began = Instant::now();
+
         for block in 0..blocks {
             if paced {
                 let due = cycle_began + budget * block as u32;
                 let now = Instant::now();
+
                 if due > now {
                     std::thread::sleep(due - now);
                 }
@@ -350,6 +366,7 @@ fn benching(file: &Path, frames: usize, seconds: f64, from: f64, pause: f64) -> 
             loupe_engine::render_through(&project, pos, &mut out, &mut scratch, Some(racks.as_mut()));
             let took = one.elapsed().as_micros() as u64;
             spent.push(took);
+
             if paced && Duration::from_micros(took) > budget {
                 starts.push((cycle, block, took));
             }
@@ -393,16 +410,19 @@ fn benching(file: &Path, frames: usize, seconds: f64, from: f64, pause: f64) -> 
 ", spending.waves, scoped, scope_us / spent.len().max(1) as f64, spending.at_once));
     told.push_str(&format!("plugins    {:.0} us a block in process_wave/master/monitor overall
 ", spending.nanoseconds as f64 / 1000.0 / spent.len().max(1) as f64));
+
     if paced {
         told.push_str(&format!("
 over budget while paced (cycle, block, us), {} in all:
 ", starts.len()));
+
         for (cycle, block, us) in starts.iter().take(60) {
             told.push_str(&format!("  {cycle} {block:>5} {us:>6}
 "));
         }
     }
     let mut by_name: Vec<(String, usize, u64)> = Vec::new();
+
     for (name, us) in &slow {
         match by_name.iter_mut().find(|(known, _, _)| known == name) {
             Some((_, count, worst)) => {
@@ -416,6 +436,7 @@ over budget while paced (cycle, block, us), {} in all:
     told.push_str(&format!("
 slow round trips (over 1 ms), {} in all, by plugin: count, worst us
 ", slow.len()));
+
     for (name, count, worst) in by_name.iter().take(30) {
         told.push_str(&format!("  {count:>5} {worst:>7}  {name}
 "));
@@ -426,16 +447,19 @@ slow round trips (over 1 ms), {} in all, by plugin: count, worst us
 
 fn opened_in_time(racks: &mut dyn Chains) -> Result<(), String> {
     let waited = Instant::now();
+
     while racks.still_opening() && waited.elapsed() < OPENS_WITHIN {
         racks.nudge();
         std::thread::sleep(ASKS_AGAIN_IN);
     }
+
     if racks.still_opening() {
         let slow: Vec<String> = racks.troubles().into_iter().map(|(_, name, why)| format!("{name}: {why}")).collect();
         let named = match slow.is_empty() {
             true => String::new(),
             false => format!(" ({})", slow.join(", ")),
         };
+
         return Err(format!("a plugin never opened after {} seconds{named}", OPENS_WITHIN.as_secs()));
     }
     Ok(())

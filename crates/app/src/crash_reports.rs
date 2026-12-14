@@ -49,19 +49,23 @@ impl App {
 
     pub(crate) fn take_falls(&mut self) {
         let fresh: Vec<Fell> = self.falls.take();
+
         for fell in fresh {
             if !self.fell_named.insert(fell.name.clone()) {
                 continue;
             }
             let report = Report::plugin_fell(&fell.name, &fell.why);
+
             if let Some(file) = crash::keep(&report) {
                 self.crash_reports.push(Waiting { file, report });
             }
+
             if self.fx_at(fell.spot).is_some_and(|fx| fx.name == fell.name && !fx.bypassed) {
                 self.fell.push(fell);
             }
             self.crash_sheet_due = true;
         }
+
         if self.crash_sheet_due && self.overlay == Overlay::None {
             self.crash_sheet_due = false;
             self.next_crash_sheet();
@@ -85,6 +89,7 @@ impl App {
         }
         let fell = self.fell.remove(0);
         let still_there = self.fx_at(fell.spot).is_some_and(|fx| fx.name == fell.name && !fx.bypassed);
+
         if turn_off && still_there {
             let command = match fell.spot {
                 Spot::Track(track, slot) => Command::BypassFx { track, slot, bypassed: true },
@@ -103,6 +108,7 @@ impl App {
         }
         let Some(waiting) = self.crash_reports.first() else {
             self.next_crash_sheet();
+
             return Task::none();
         };
         let body = waiting.report.body(&self.crash_note);
@@ -119,6 +125,7 @@ impl App {
 
     pub(crate) fn crash_report_sent(&mut self, result: Result<(), String>) {
         self.crash_sending = false;
+
         if self.crash_reports.is_empty() {
             return;
         }
@@ -133,6 +140,7 @@ impl App {
             }
         }
         self.crash_note.clear();
+
         if matches!(self.overlay, Overlay::CrashReport | Overlay::None) {
             self.next_crash_sheet();
         }
@@ -142,6 +150,7 @@ impl App {
         if self.crash_sending {
             return;
         }
+
         if !self.crash_reports.is_empty() {
             let waiting = self.crash_reports.remove(0);
             crash::forget(&waiting);

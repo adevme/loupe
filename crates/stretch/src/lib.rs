@@ -33,6 +33,7 @@ pub fn stretched_len(len: usize, ratio: f64) -> usize {
 
 pub fn stretch(frames: &[[f32; 2]], rate: u32, ratio: f64) -> Vec<[f32; 2]> {
     let wanted = stretched_len(frames.len(), ratio);
+
     if frames.is_empty() || !ratio.is_finite() || (ratio - 1.0).abs() < 1e-9 {
         return frames.to_vec();
     }
@@ -41,6 +42,7 @@ pub fn stretch(frames: &[[f32; 2]], rate: u32, ratio: f64) -> Vec<[f32; 2]> {
     let right: Vec<f32> = frames.iter().map(|f| f[1]).collect();
     let options = PROCESS_OFFLINE | ENGINE_FINER | CHANNELS_TOGETHER | PITCH_HIGH_QUALITY;
     let made = unsafe { rubberband_new(rate, 2, options, ratio, 1.0) };
+
     if made.is_null() {
         return frames.to_vec();
     }
@@ -52,6 +54,7 @@ pub fn stretch(frames: &[[f32; 2]], rate: u32, ratio: f64) -> Vec<[f32; 2]> {
         rubberband_set_expected_input_duration(stretcher.0, frames.len() as c_uint);
         rubberband_set_max_process_size(stretcher.0, BLOCK as c_uint);
         let mut at = 0;
+
         while at < frames.len() {
             let end = (at + BLOCK).min(frames.len());
             let input = [left[at..].as_ptr(), right[at..].as_ptr()];
@@ -60,6 +63,7 @@ pub fn stretch(frames: &[[f32; 2]], rate: u32, ratio: f64) -> Vec<[f32; 2]> {
         }
         let mut drain = |out_left: &mut Vec<f32>, out_right: &mut Vec<f32>| loop {
             let ready = rubberband_available(stretcher.0);
+
             if ready <= 0 {
                 return ready;
             }
@@ -71,6 +75,7 @@ pub fn stretch(frames: &[[f32; 2]], rate: u32, ratio: f64) -> Vec<[f32; 2]> {
             out_right.extend_from_slice(&b[..got]);
         };
         let mut at = 0;
+
         while at < frames.len() {
             let end = (at + BLOCK).min(frames.len());
             let input = [left[at..].as_ptr(), right[at..].as_ptr()];
@@ -78,6 +83,7 @@ pub fn stretch(frames: &[[f32; 2]], rate: u32, ratio: f64) -> Vec<[f32; 2]> {
             drain(&mut out_left, &mut out_right);
             at = end;
         }
+
         for _ in 0..1000 {
             if drain(&mut out_left, &mut out_right) < 0 {
                 break;
@@ -112,6 +118,7 @@ mod tests {
     #[test]
     fn longer_and_shorter_keep_the_pitch() {
         let input = tone(440.0, 1.0);
+
         for ratio in [2.0, 0.5, 1.37] {
             let out = stretch(&input, RATE, ratio);
             assert_eq!(out.len(), stretched_len(input.len(), ratio));

@@ -268,6 +268,7 @@ impl Seats {
 
     fn tell_the_time(&mut self, song: Song) {
         self.song = song;
+
         for seated in self.taken.iter_mut().flatten() {
             seated.open.told_the_time(song);
         }
@@ -285,6 +286,7 @@ impl Seats {
         for link in links {
             let Some(seated) = self.at(link.seat) else { continue };
             let blending = link.mix < 1.0;
+
             if blending {
                 seated.dry.room_for(seated.latency, audio.len());
                 seated.dry.remember(audio);
@@ -292,6 +294,7 @@ impl Seats {
             blame::working_on(link.seat);
             seated.open.process_with(audio, side);
             blame::finished();
+
             if blending {
                 seated.dry.blend(audio, link.mix);
             }
@@ -343,9 +346,11 @@ impl Touches {
             (None, None) => true,
             _ => false,
         };
+
         if same {
             return;
         }
+
         if held.flag.as_ref().is_some_and(|was| was.swap(false, Ordering::Relaxed)) {
             held.left_behind = true;
         }
@@ -387,6 +392,7 @@ fn read_asks(to_main: Sender<ForMain>, seats: Arc<Mutex<Seats>>, out: Arc<Out>, 
     let mut side = Vec::new();
     let timing_file = std::env::var_os("LOUPE_HOST_TIMING");
     let (mut blocks_timed, mut spent_ns, mut most_ns) = (0u64, 0u64, 0u64);
+
     while let Some(line) = next_line(&mut input) {
         let Some(ask) = Ask::read(&line) else {
             if !tell_main(ForMain::Mumble(line.trim().to_string())) {
@@ -395,10 +401,12 @@ fn read_asks(to_main: Sender<ForMain>, seats: Arc<Mutex<Seats>>, out: Arc<Out>, 
             continue;
         };
         let blocks = blocks_after(&ask);
+
         if blocks > 0 {
             if read_block(&mut input, &mut audio).is_err() || (blocks > 1 && read_block(&mut input, &mut side).is_err()) {
                 break;
             }
+
             if blocks == 1 {
                 side.clear();
             }
@@ -415,11 +423,13 @@ fn read_asks(to_main: Sender<ForMain>, seats: Arc<Mutex<Seats>>, out: Arc<Out>, 
             blocks_timed += 1;
             spent_ns += took;
             most_ns = most_ns.max(took);
+
             if !out.hand_back(&audio) {
                 return;
             }
             continue;
         }
+
         if matches!(ask, Ask::Quit) {
             if let Some(path) = timing_file.as_ref() {
                 if let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
@@ -435,6 +445,7 @@ fn read_asks(to_main: Sender<ForMain>, seats: Arc<Mutex<Seats>>, out: Arc<Out>, 
             Ask::Turn { knob, value } => {
                 {
                     let mut held = hold(&seats);
+
                     if let Some(seated) = held.at(seat) {
                         seated.open.turn(knob, value);
                     }
@@ -479,6 +490,7 @@ fn read_asks(to_main: Sender<ForMain>, seats: Arc<Mutex<Seats>>, out: Arc<Out>, 
             },
             other => tell_main(ForMain::Ask(other, seat)),
         };
+
         if !sent {
             return;
         }
@@ -511,6 +523,7 @@ fn main() {
         if let Some((made, pane, seat)) = editor.as_ref() {
             let seat = *seat;
             let mut chords: Vec<Reply> = Vec::new();
+
             for asked in pane.pump() {
                 if let Some(chord) = told_the_song(&asked) {
                     if !chords.contains(&chord) {
@@ -522,16 +535,20 @@ fn main() {
                 let name = held.at(seat).map(|seated| seated.name.clone()).unwrap_or_default();
                 use_preset(asked, held.at(seat).map(|seated| &mut seated.open), pane, &name);
             }
+
             for chord in chords {
                 out.say(&chord);
             }
+
             if knob_word.elapsed() >= KNOB_WORD_EVERY && made.heard_an_edit() {
                 knob_word = std::time::Instant::now();
                 out.say(&Reply::KnobMoved);
             }
+
             if made.latency_moved() {
                 say_if_it_moved(&mut hold(&seats), seat, &out);
             }
+
             if let Some((width, height)) = made.wanted_size() {
                 let scale = pane.screen_scale();
                 let own = made.size();
@@ -544,14 +561,17 @@ fn main() {
                 was_sized = (width, height);
             }
             let now = pane.inside();
+
             if now != was_sized && now.0 > 0 && now.1 > 0 && made.can_resize() {
                 let settled = made.resized(now.0, now.1);
                 was_sized = settled;
+
                 if settled != now {
                     pane.fit_around(settled.0, settled.1);
                 }
             }
         }
+
         if idled.elapsed() >= IDLE_EVERY {
             idled = std::time::Instant::now();
             hold(&seats).all_idle();
@@ -617,6 +637,7 @@ fn main() {
                     pane.hide();
                     *seat
                 });
+
                 if let Some(seat) = shut {
                     say_if_it_moved(&mut hold(&seats), seat, &out);
                 }
@@ -708,6 +729,7 @@ fn show(seats: &Mutex<Seats>, editor: &mut Showing, seat: usize) -> Result<(), S
             pane.show();
             return Ok(());
         }
+
         return Err("this plugin host already has a window open".into());
     }
     let (making, name, on) = {
@@ -733,6 +755,7 @@ fn show(seats: &Mutex<Seats>, editor: &mut Showing, seat: usize) -> Result<(), S
         Making::ToMake(recipe) => recipe.make()?,
     });
     let kind = loupe_plugins::editor::platform_kind();
+
     if !made.fits(kind) {
         return Err("this plugin has no window for this computer".into());
     }
@@ -742,17 +765,20 @@ fn show(seats: &Mutex<Seats>, editor: &mut Showing, seat: usize) -> Result<(), S
     let title = title.as_str();
 
     let pane = window::Window::open(title, width, height, made.can_resize())?;
+
     if let Some(folder) = preset_folder(name) {
         pane.presets(&loupe_plugins::presets::list(&folder), None);
     }
     unsafe { made.attach(pane.inner(), kind) }?;
     let scale = pane.screen_scale();
     let aware = scale > 1.01 && made.told_its_scale(scale);
+
     if !on.0.is_empty() {
         made.told_its_track(&on.0, on.1);
     }
     let asked = made.size();
     let settled = scaled_to_fit(asked, if aware { 1.0 } else { scale }, pane.screen_size());
+
     if settled != (width, height) && settled.0 > 0 && settled.1 > 0 {
         pane.fit_around(settled.0, settled.1);
     }
@@ -790,6 +816,7 @@ fn preset_folder(plugin: &str) -> Option<PathBuf> {
 fn how_late_it_is_now(seats: &mut Seats, seat: usize) -> Option<usize> {
     let seated = seats.at(seat)?;
     let now = seated.open.latency();
+
     if now == seated.latency {
         return None;
     }
@@ -827,6 +854,7 @@ fn use_preset(asked: window::Asked, open: Option<&mut Open>, pane: &window::Wind
         }
         window::Asked::Save(name) => {
             let saved = effect.settings().and_then(|state| loupe_plugins::presets::save(&folder, &name, &state));
+
             if let Ok(name) = saved {
                 pane.presets(&loupe_plugins::presets::list(&folder), Some(&name));
                 pane.clear_name();

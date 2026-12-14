@@ -72,6 +72,7 @@ impl KeyEditor {
                 self.file = None;
                 self.factor = 1.0;
                 self.relative = false;
+
                 if let Some(findings) = &self.findings {
                     findings.start_again();
                 }

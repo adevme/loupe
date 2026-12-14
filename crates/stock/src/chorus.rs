@@ -28,6 +28,7 @@ const LONGEST_MS: f32 = 30.0;
 pub fn sweep(values: &[f32]) -> (f32, f32) {
     let flanger = values.get(MODE).copied().unwrap_or(0.0) > 0.5;
     let depth = values.get(DEPTH).copied().unwrap_or(0.0) / 100.0;
+
     if flanger {
         (FLANGER_BASE_MS, FLANGER_SWEEP_MS * depth)
     } else {
@@ -136,11 +137,13 @@ impl Effect for Chorus {
         self.rate = rate;
         let size = (LONGEST_MS * rate / 1000.0) as usize + 8;
         self.lines = [vec![0.0; size], vec![0.0; size]];
+
         for smoothed in [&mut self.base, &mut self.swing, &mut self.feedback, &mut self.width, &mut self.mix] {
             smoothed.prepare(rate);
         }
         self.read_knobs();
         self.values.take_change();
+
         for smoothed in [&mut self.base, &mut self.swing, &mut self.feedback, &mut self.width, &mut self.mix] {
             smoothed.snap();
         }
@@ -162,6 +165,7 @@ impl Effect for Chorus {
         }
         let size = self.lines[0].len();
         let voices = if self.flanger { 1 } else { VOICES };
+
         for frame in audio.iter_mut() {
             let base = self.base.next();
             let swing = self.swing.next();
@@ -169,13 +173,16 @@ impl Effect for Chorus {
             let width = self.width.next();
             let mix = self.mix.next();
             let dry = *frame;
+
             for channel in 0..2 {
                 self.lines[channel][self.written] = dry[channel] + self.fed[channel] * feedback;
             }
             let mut wet = [0.0f32; 2];
+
             for (channel, out) in wet.iter_mut().enumerate() {
                 let offset = if channel == 0 { 0.0 } else { self.spread };
                 let mut sum = 0.0;
+
                 for voice in 0..voices {
                     let angle = TAU * self.phase + offset + voice as f32 * PI;
                     let behind = (base + swing * 0.5 * (1.0 + angle.sin())).clamp(1.0, size as f32 - 4.0);
@@ -187,11 +194,13 @@ impl Effect for Chorus {
             let middle = (wet[0] + wet[1]) * 0.5;
             let side = (wet[0] - wet[1]) * 0.5 * width;
             let wide = [middle + side, middle - side];
+
             for channel in 0..2 {
                 frame[channel] = dry[channel] + (wide[channel] - dry[channel]) * mix;
             }
             self.written = (self.written + 1) % size;
             self.phase += self.step;
+
             if self.phase >= 1.0 {
                 self.phase -= 1.0;
             }

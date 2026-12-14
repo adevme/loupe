@@ -24,6 +24,7 @@ fn is_tune(fx: &loupe_engine::Fx) -> bool {
 
 fn retuned(state: &[u8], key: u8) -> Vec<u8> {
     let mut knobs = Vec::new();
+
     if let Some(made) = loupe_stock::make(TUNE) {
         for index in 0..made.params().len() {
             let at = index * 4;
@@ -31,6 +32,7 @@ fn retuned(state: &[u8], key: u8) -> Vec<u8> {
             knobs.push(value);
         }
     }
+
     if knobs.len() > TUNE_SCALE {
         knobs[TUNE_KEY] = (key % 12) as f32;
         knobs[TUNE_SCALE] = if key < 12 { MAJOR_SCALE } else { MINOR_SCALE };
@@ -44,20 +46,24 @@ pub fn send_to(project: &mut Project, bpm: Option<f32>, key: Option<u8>) -> Resu
     }
     let Some(key) = key else { return Ok(0) };
     let mut changes = Vec::new();
+
     for track in &project.tracks {
         for (slot, fx) in track.fx.iter().enumerate().filter(|(_, fx)| is_tune(fx)) {
             changes.push(Command::SetFxState { track: track.id, slot, state: retuned(&fx.state, key) });
         }
+
         for clip in &track.clips {
             for (slot, fx) in clip.fx.iter().enumerate().filter(|(_, fx)| is_tune(fx)) {
                 changes.push(Command::SetClipFxState { clip: clip.id, slot, state: retuned(&fx.state, key) });
             }
         }
     }
+
     for (slot, fx) in project.master_fx.iter().enumerate().filter(|(_, fx)| is_tune(fx)) {
         changes.push(Command::SetMasterFxState { slot, state: retuned(&fx.state, key) });
     }
     let count = changes.len();
+
     for change in changes {
         project.apply(change)?;
     }
@@ -75,9 +81,11 @@ impl App {
         });
         self.bpm = crate::format_bpm(self.project.bpm);
         let mut said = Vec::new();
+
         if let Some(bpm) = bpm {
             said.push(format!("the song to {} BPM", crate::format_bpm(bpm as f64)));
         }
+
         if let Some(key) = key {
             said.push(match tuned {
                 0 => format!("found {} but there is no Loupe Tune to send it to", key_name(key)),
@@ -101,6 +109,7 @@ impl App {
 
     pub(crate) fn read_key_from(&mut self, path: PathBuf) -> Task<Message> {
         let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+
         if let Some(editor) = self.key_editor() {
             editor.reading(name.clone());
         }
@@ -146,6 +155,7 @@ mod tests {
         let track = project.track(vocal).unwrap();
         assert_eq!(track.fx[0].state, vec![1, 2, 3, 4], "the EQ was left alone");
         let mut made = loupe_stock::make(TUNE).unwrap();
+
         for (index, four) in track.fx[1].state.chunks_exact(4).enumerate() {
             made.set(index, f32::from_le_bytes([four[0], four[1], four[2], four[3]]));
         }

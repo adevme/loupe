@@ -271,8 +271,10 @@ impl Palette {
         };
         let _ = fs::create_dir_all(&themes);
         let _ = fs::write(themes.join(REFERENCE_FILE), NEUTRAL.to_text());
+
         for (name, text) in BUNDLED {
             let file = themes.join(format!("{name}.{THEME_EXTENSION}"));
+
             if !file.exists() {
                 let _ = fs::write(file, text);
             }
@@ -289,6 +291,7 @@ impl Palette {
         let mut icon_file = None;
         let mut icon_family = None;
         let mut glyphs = Vec::new();
+
         for (line, key, value) in entries(&text) {
             let read = match (key, key.strip_prefix("icon_")) {
                 ("icon_file", _) => {
@@ -302,6 +305,7 @@ impl Palette {
                 (_, Some(icon)) => icons::code(icon, value).map(|glyph| glyphs.push((icon.to_string(), glyph))),
                 _ => palette.set(key, value),
             };
+
             if let Err(why) = read {
                 problem = Some(format!("Theme \"{name}\" line {line}: {why}"));
                 break;
@@ -339,15 +343,19 @@ impl Palette {
                 return Err(format!("track colours go from track_1 to track_{}", self.tracks.len()));
             }
             self.tracks[index - 1] = colour(value)?;
+
             return Ok(());
         }
         let range = SIZE_KEYS.iter().chain(&SHAPE_KEYS).find(|(name, ..)| *name == key);
+
         if let Some((_, lowest, highest)) = range {
             let number: f32 = value.parse().map_err(|_| format!("\"{value}\" is not a number"))?;
+
             if !(*lowest..=*highest).contains(&number) {
                 return Err(format!("{key} goes from {lowest} to {highest}"));
             }
             *self.number_slot(key).expect("every listed number has a slot") = number;
+
             return Ok(());
         }
         match key {
@@ -438,16 +446,20 @@ impl Palette {
              # This file is written again each time Loupe starts, so edit your copy, not this one.\n\n\
              # Colours, as #rrggbb.\n",
         );
+
         for key in COLOUR_KEYS {
             let value = *copy.colour_slot(key).expect("every listed key has a slot");
             out.push_str(&format!("{key} = {}\n", hex(value)));
         }
+
         for (i, track) in self.tracks.iter().enumerate() {
             out.push_str(&format!("track_{} = {}\n", i + 1, hex(*track)));
         }
         out.push_str(&format!("\n# Fonts, by family name.\nfont = {}\nmono = {}\n", family(self.ui), family(self.mono)));
+
         for (title, keys) in [("Sizes", SIZE_KEYS.as_slice()), ("Shapes", SHAPE_KEYS.as_slice())] {
             out.push_str(&format!("\n# {title}, in pixels. Each line shows the allowed range.\n"));
+
             for (key, lowest, highest) in keys {
                 let value = *copy.number_slot(key).expect("every listed number has a slot");
                 out.push_str(&format!("{key} = {value}\n#   {lowest} to {highest}\n"));
@@ -472,6 +484,7 @@ impl Palette {
              #   icon_family = My Icons\n\
              # Icons you do not list keep the built in drawing.\n",
         );
+
         for (name, glyph) in icons::BUILT_IN {
             out.push_str(&format!("# icon_{name} = {:x}\n", glyph as u32));
         }
@@ -854,6 +867,7 @@ pub fn mix(base: Color, tint: Color, amount: f32) -> Color {
 fn colour(value: &str) -> Result<Color, String> {
     let digits = value.strip_prefix('#').unwrap_or(value);
     let bad = || format!("\"{value}\" is not a colour; use #rrggbb");
+
     if digits.len() != 6 {
         return Err(bad());
     }
@@ -912,6 +926,7 @@ fn bar_name(item: BarItem) -> Option<&'static str> {
 fn bar(value: &str) -> Result<[BarItem; BAR_SLOTS], String> {
     let mut items = [BarItem::End; BAR_SLOTS];
     let mut filled = 0;
+
     for word in value.split_whitespace() {
         let known: Vec<&str> = BAR_NAMES.iter().map(|(name, _)| *name).collect();
         let item = BAR_NAMES
@@ -920,9 +935,11 @@ fn bar(value: &str) -> Result<[BarItem; BAR_SLOTS], String> {
             .map(|(_, item)| *item)
             .ok_or_else(|| format!("\"{word}\" is not a top bar item; the items are {}", known.join(", ")))?;
         let repeats = !matches!(item, BarItem::Gap | BarItem::Space);
+
         if repeats && items[..filled].contains(&item) {
             return Err(format!("{word} is in top_bar twice"));
         }
+
         if filled == BAR_SLOTS {
             return Err(format!("top_bar holds at most {BAR_SLOTS} items"));
         }
@@ -947,6 +964,7 @@ mod tests {
         let mut read = NEUTRAL;
         read.top_bar = [BarItem::End; BAR_SLOTS];
         read.header_width = 300.0;
+
         for (_, key, value) in entries(&NEUTRAL.to_text()) {
             read.set(key, value).unwrap_or_else(|why| panic!("{key}: {why}"));
         }
@@ -959,6 +977,7 @@ mod tests {
     fn every_bundled_theme_reads_without_a_problem() {
         for (name, text) in BUNDLED {
             let mut theme = NEUTRAL;
+
             for (line, key, value) in entries(text) {
                 theme.set(key, value).unwrap_or_else(|why| panic!("{name} line {line}: {why}"));
             }

@@ -24,6 +24,7 @@ impl Samples {
         out.fill(0.0);
         let Some(source) = self.channels.get(channel) else { return };
         let (skip, start) = if from < 0 { ((-from) as usize, 0usize) } else { (0, from as usize) };
+
         if skip >= out.len() || start >= source.len() {
             return;
         }
@@ -35,6 +36,7 @@ impl Samples {
         let file = File::open(path).map_err(|why| format!("{} could not be opened: {why}", path.display()))?;
         let stream = MediaSourceStream::new(Box::new(file), Default::default());
         let mut hint = Hint::new();
+
         if let Some(ending) = path.extension().and_then(|ending| ending.to_str()) {
             hint.with_extension(ending);
         }
@@ -61,6 +63,7 @@ impl Samples {
                 Err(DecodeError::IoError(_)) | Err(DecodeError::ResetRequired) => break,
                 Err(why) => return Err(why.to_string()),
             };
+
             if packet.track_id() != track_id {
                 continue;
             }
@@ -74,24 +77,29 @@ impl Samples {
             rate = spec.rate;
             let count = spec.channels.count().max(1);
             let kept = count.min(2);
+
             if channels.len() < kept {
                 channels.resize(kept, Vec::new());
             }
             let needed = decoded.capacity() * count;
+
             if buffer.as_ref().is_none_or(|held| held.capacity() < needed) {
                 buffer = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
             }
             let Some(buffer) = buffer.as_mut() else { continue };
             buffer.copy_interleaved_ref(decoded);
+
             for frame in buffer.samples().chunks_exact(count) {
                 for (channel, sample) in channels.iter_mut().zip(frame) {
                     channel.push(*sample);
                 }
             }
         }
+
         if rate == 0 {
             return Err("the file does not say its sample rate".into());
         }
+
         if channels.first().is_none_or(Vec::is_empty) {
             return Err("the file has no audio in it".into());
         }
@@ -119,6 +127,7 @@ mod tests {
         file.write_all(&16u16.to_le_bytes()).unwrap();
         file.write_all(b"data").unwrap();
         file.write_all(&data.to_le_bytes()).unwrap();
+
         for sample in samples {
             file.write_all(&sample.to_le_bytes()).unwrap();
         }

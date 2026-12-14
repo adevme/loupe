@@ -135,6 +135,7 @@ impl Reverb {
         self.pre_delay_frames = (self.values.get(0) * frames_per_ms).round() as usize;
         let size = SMALLEST_SIZE + SIZE_SPAN * self.values.get(1) / 100.0;
         let decay = self.values.get(2);
+
         for (line, ms) in LINE_MS.iter().enumerate() {
             let length = ms * size * frames_per_ms;
             self.lengths[line].aim(length);
@@ -208,11 +209,13 @@ impl Effect for Reverb {
         let longest = SMALLEST_SIZE + SIZE_SPAN;
         let spare = (WOBBLE_MS * frames_per_ms) as usize + 4;
         self.lines = LINE_MS.iter().map(|ms| Ring::new((ms * longest * frames_per_ms) as usize + spare)).collect();
+
         for smoothed in self.lengths.iter_mut().chain([&mut self.width, &mut self.mix]) {
             smoothed.prepare(rate);
         }
         self.read_knobs();
         self.values.take_change();
+
         for smoothed in self.lengths.iter_mut().chain([&mut self.width, &mut self.mix]) {
             smoothed.snap();
         }
@@ -221,9 +224,11 @@ impl Effect for Reverb {
 
     fn reset(&mut self) {
         self.pre_delay.clear();
+
         for diffuser in self.diffusers.iter_mut().flatten() {
             diffuser.ring.clear();
         }
+
         for line in &mut self.lines {
             line.clear();
         }
@@ -237,6 +242,7 @@ impl Effect for Reverb {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         for frame in audio.iter_mut() {
             let mono = (frame[0] + frame[1]) * 0.5;
             let side_in = (frame[0] - frame[1]) * 0.5;
@@ -245,14 +251,17 @@ impl Effect for Reverb {
             let delayed = self.pre_delay.back(self.pre_delay_frames);
             let spread = [delayed + side_in * 0.5, delayed - side_in * 0.5];
             let mut fed = [0.0; 2];
+
             for side in 0..2 {
                 fed[side] = self.diffusers[side].iter_mut().fold(spread[side], |x, diffuser| diffuser.run(x));
             }
 
             let mut heard = [0.0f32; LINES];
+
             for line in 0..LINES {
                 let length = self.lengths[line].next();
                 self.turns[line] += self.turn_steps[line];
+
                 if self.turns[line] > std::f32::consts::TAU {
                     self.turns[line] -= std::f32::consts::TAU;
                 }
@@ -262,6 +271,7 @@ impl Effect for Reverb {
             let mut wet = [0.0f32; 2];
             let mut sum = 0.0f32;
             let mut kept = [0.0f32; LINES];
+
             for line in 0..LINES {
                 wet[line % 2] += heard[line];
                 self.dampers[line] = heard[line] + (self.dampers[line] - heard[line]) * self.damp;
@@ -272,6 +282,7 @@ impl Effect for Reverb {
                 sum += kept[line];
             }
             let spread_back = sum * 2.0 / LINES as f32;
+
             for line in 0..LINES {
                 let next = kept[line] - spread_back + fed[line % 2] * INTO_LINES;
                 self.lines[line].push(settled(next));
@@ -285,6 +296,7 @@ impl Effect for Reverb {
             frame[1] = frame[1] * (1.0 - mix) + (middle - sides) * mix;
         }
         self.low_cut_filter.settle();
+
         for value in self.dampers.iter_mut().chain(self.lows.iter_mut()) {
             *value = settled(*value);
         }
@@ -299,6 +311,7 @@ mod tests {
     fn tail(decay: f32) -> Vec<Frame> {
         let rate = 48_000.0;
         let mut reverb = Reverb::new();
+
         for (id, value) in [("decay", decay), ("mix", 100.0), ("pre_delay", 0.0), ("damping", 20_000.0)] {
             reverb.set_by_id(id, value);
         }
@@ -338,6 +351,7 @@ mod tests {
     #[test]
     fn the_longest_decay_with_loud_noise_stays_bounded() {
         let mut reverb = Reverb::new();
+
         for (id, value) in [("decay", 20.0), ("mix", 100.0), ("size", 100.0), ("damping", 20_000.0), ("low_cut", 20.0)] {
             reverb.set_by_id(id, value);
         }
@@ -351,6 +365,7 @@ mod tests {
     #[test]
     fn the_decay_curve_is_a_real_time_everywhere() {
         let values: Vec<f32> = PARAMS.iter().map(|param| param.default).collect();
+
         for step in 0..=200 {
             let hz = 20.0 * 1000f32.powf(step as f32 / 200.0);
             let seconds = decay_seconds(&values, hz);
@@ -363,6 +378,7 @@ mod tests {
         let measure = |bass: f32| {
             let rate = 48_000.0;
             let mut reverb = Reverb::new();
+
             for (id, value) in [("decay", 1.0), ("mix", 100.0), ("low_cut", 20.0), ("bass_decay", bass), ("modulation", 0.0)] {
                 reverb.set_by_id(id, value);
             }
@@ -386,6 +402,7 @@ mod tests {
         let audio = tail(1.0);
         assert!(audio[2000..8000].iter().any(|frame| (frame[0] - frame[1]).abs() > 1e-4));
         let mut reverb = Reverb::new();
+
         for (id, value) in [("width", 0.0), ("mix", 100.0)] {
             reverb.set_by_id(id, value);
         }

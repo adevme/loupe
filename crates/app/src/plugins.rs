@@ -22,6 +22,7 @@ impl App {
             return text("This track is gone.").size(13).into();
         };
         let heading = if self.rec_shown.contains(&track) { format!("Rec plugins for {}", found.name) } else { format!("Plugins for {}", found.name) };
+
         return self.picker(heading, &move |which| Message::AddPlugin(track, which));
     }
 
@@ -58,6 +59,7 @@ impl App {
             .style(move |_, status| palette.field(status));
         let order = self.in_the_picker();
         let mut list = column![].spacing(2);
+
         for (place, index) in order.iter().enumerate() {
             let plugin = &self.found[*index];
             let label = match &plugin.vendor {
@@ -94,6 +96,7 @@ impl App {
 pub fn slot_look(palette: crate::theme::Palette, on: bool, dragged: bool, landing: bool) -> iced::widget::container::Style {
     let shown = palette.toggled(on, iced::widget::button::Status::Active);
     let mut border = shown.border;
+
     if landing {
         border = border.width(1.0).color(palette.accent);
     }
@@ -112,6 +115,7 @@ impl App {
             return Space::new(Length::Fill, 0).into();
         };
         let mut rows = column![].spacing(3);
+
         for (slot, fx) in found.fx.iter().enumerate() {
             let on = !fx.bypassed;
             rows = rows.push(
@@ -146,6 +150,7 @@ impl App {
                 .align_y(Alignment::Center),
             );
         }
+
         if found.fx.is_empty() {
             rows = rows.push(text("None yet.").size(12.5).color(palette.text_dim));
         }
@@ -203,6 +208,7 @@ impl App {
         let needle = self.plugin_filter.trim().to_lowercase();
         let mut list = column![].spacing(4);
         let mut shown = 0;
+
         for (knob, label) in knobs.iter().enumerate() {
             if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
                 continue;
@@ -279,6 +285,7 @@ fn newest_shells(found: Vec<Found>) -> Vec<Found> {
     let family = |name: &str| name.split_whitespace().next().unwrap_or(name).to_string();
     let is_shell = |name: &str| name.to_lowercase().starts_with("waveshell");
     let mut best: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+
     for plugin in found.iter().filter(|plugin| is_shell(&plugin.name)) {
         let family = family(&plugin.name);
         match best.get(&family) {

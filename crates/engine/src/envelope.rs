@@ -81,16 +81,19 @@ impl Envelope {
             return None;
         }
         let first = self.points.first()?;
+
         if at <= first.at {
             return Some(first.value);
         }
         let last = self.points.last()?;
+
         if at >= last.at {
             return Some(last.value);
         }
         let after = self.points.iter().position(|point| point.at > at)?;
         let left = self.points[after - 1];
         let right = self.points[after];
+
         if matches!(left.shape, Shape::Hold) || right.at == left.at {
             return Some(left.value);
         }
@@ -203,6 +206,7 @@ pub struct Writer {
 impl Envelope {
     pub fn start_writing(&mut self, mode: Mode, at: Frames, value: f32) -> Writer {
         let was = self.value_at(at).unwrap_or(value);
+
         if at > 0 {
             self.put(Point { at: at - 1, value: was, shape: Shape::Linear });
         }
@@ -244,6 +248,7 @@ mod writing {
     fn touch_snaps_back_when_you_let_go() {
         let mut shape = steady();
         let mut writer = shape.start_writing(Mode::Touch, 200, 0.9);
+
         for at in [250, 300] {
             shape.go_on_writing(&mut writer, at, 0.9);
         }
@@ -257,6 +262,7 @@ mod writing {
     fn latch_holds_on_to_the_end() {
         let mut shape = steady();
         let mut writer = shape.start_writing(Mode::Latch, 200, 0.9);
+
         for at in [250, 300, 500, 800] {
             shape.go_on_writing(&mut writer, at, 0.9);
         }

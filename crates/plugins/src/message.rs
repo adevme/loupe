@@ -74,6 +74,7 @@ impl IAttributeListTrait for Attributes {
         let mut at = 0;
         loop {
             let unit = unsafe { *string.add(at) } as u16;
+
             if unit == 0 {
                 break;
             }
@@ -89,9 +90,11 @@ impl IAttributeListTrait for Attributes {
         let room = size_in_bytes as usize / std::mem::size_of::<tchar>();
         let held = self.held.borrow();
         let Some(Held::Text(units)) = held.get(&key) else { return kResultFalse };
+
         if room == 0 || units.len() + 1 > room {
             return kResultFalse;
         }
+
         for (at, unit) in units.iter().chain(std::iter::once(&0)).enumerate() {
             unsafe { *string.add(at) = *unit as tchar };
         }

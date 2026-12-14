@@ -30,9 +30,11 @@ pub fn take_stdout() -> (Box<dyn Write + Send>, i32) {
     unsafe {
         let mine = names::dup(1);
         let nowhere = names::open(names::NOWHERE.as_ptr() as *const i8, names::WRITE_ONLY);
+
         if nowhere >= 0 {
             names::dup2(nowhere, 1);
         }
+
         if mine < 0 {
             return (Box::new(std::io::stdout()), -1);
         }

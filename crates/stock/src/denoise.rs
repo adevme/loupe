@@ -29,21 +29,26 @@ const NOISE_IS_LOUDER_THAN_ITS_FLOOR: f32 = 1.4;
 fn turn_pairs(real: &mut [f32], imaginary: &mut [f32]) {
     let n = real.len();
     let mut target = 0;
+
     for source in 1..n {
         let mut bit = n >> 1;
+
         while target & bit != 0 {
             target ^= bit;
             bit >>= 1;
         }
         target |= bit;
+
         if source < target {
             real.swap(source, target);
             imaginary.swap(source, target);
         }
     }
     let mut span = 2;
+
     while span <= n {
         let step = -std::f32::consts::TAU / span as f32;
+
         for start in (0..n).step_by(span) {
             for at in 0..span / 2 {
                 let (sin, cos) = (step * at as f32).sin_cos();
@@ -146,22 +151,28 @@ impl Side {
             self.imaginary[at] = 0.0;
         }
         turn_pairs(&mut self.real, &mut self.imaginary);
+
         for bin in 0..BINS {
             self.loud[bin] = (self.real[bin] * self.real[bin] + self.imaginary[bin] * self.imaginary[bin]).sqrt();
         }
+
         for bin in 0..BINS {
             let from = bin.saturating_sub(NEIGHBOURS);
             let to = (bin + NEIGHBOURS).min(BINS - 1);
             let mut total = 0.0;
+
             for near in from..=to {
                 total += self.loud[near];
             }
             self.soft[bin] = total / (to - from + 1) as f32;
         }
+
         for bin in 0..BINS {
             let steady = self.soft[bin];
+
             if how.following {
                 let floor = &mut self.noise[bin];
+
                 if steady < *floor {
                     *floor = settled(*floor + (steady - *floor) * NOISE_FALLS_PER_HOP).max(QUIETEST_NOISE);
                 } else if steady < *floor * SIGNAL_IS_LOUDER_THAN_NOISE {
@@ -181,14 +192,17 @@ impl Side {
             self.gain[bin] = keep;
             self.real[bin] *= keep;
             self.imaginary[bin] *= keep;
+
             if bin > 0 && bin < BINS - 1 {
                 let mirror = WINDOW - bin;
                 self.real[mirror] = self.real[bin];
                 self.imaginary[mirror] = -self.imaginary[bin];
             }
         }
+
         if let Some(spectra) = watching {
             let mut at = spectra.heard.writer();
+
             for bin in 0..BINS {
                 spectra.heard.put(at + bin, self.soft[bin]);
                 spectra.room.put(at + bin, self.noise[bin]);
@@ -200,6 +214,7 @@ impl Side {
             spectra.kept.publish(at);
         }
         turn_back(&mut self.real, &mut self.imaginary);
+
         for at in 0..WINDOW {
             let into = (self.coming_at + at) % WINDOW;
             self.coming[into] += self.real[at] * shape[at];
@@ -211,6 +226,7 @@ impl Side {
         self.heard_at = (self.heard_at + 1) % WINDOW;
         self.dry[self.dry_at] = heard;
         self.dry_at = (self.dry_at + 1) % (WINDOW + 1);
+
         if *hop == 0 {
             self.work_out_a_window(shape, how, watching);
         }
@@ -328,6 +344,7 @@ impl Effect for Denoise {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         for frame in audio.iter_mut() {
             let was_left = frame[0];
             let was_right = frame[1];
@@ -363,6 +380,7 @@ mod tests {
 
     fn strength(audio: &[Frame], hz: f32) -> f32 {
         let (mut sin, mut cos) = (0.0f64, 0.0f64);
+
         for (at, frame) in audio.iter().enumerate() {
             let turn = std::f64::consts::TAU * hz as f64 * at as f64 / RATE as f64;
             sin += frame[0] as f64 * turn.sin();
@@ -408,6 +426,7 @@ mod tests {
         let mut audio = plain.clone();
         denoise.process(&mut audio);
         let late = WINDOW + 10;
+
         for (at, now) in audio.iter().enumerate().skip(late) {
             let was = plain[at - WINDOW][0];
             assert!((was - now[0]).abs() < 1e-5, "at {at} the sound changed with no mix");

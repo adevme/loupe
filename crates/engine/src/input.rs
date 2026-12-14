@@ -71,6 +71,7 @@ struct Tap {
 impl Tap {
     fn hear<Frame: Iterator<Item = f32>>(&mut self, frames: impl Iterator<Item = Frame>, first_at: Instant) {
         let taking = self.heard.taking.load(Ordering::Acquire);
+
         if taking && !self.was_taking {
             self.heard.began.store(clock::nanos(first_at).max(1), Ordering::Release);
         }
@@ -78,27 +79,34 @@ impl Tap {
         let width = self.width;
         let mut loudest = [0.0f32; MOST_INPUTS];
         let mut lost = 0;
+
         for frame in frames {
             let keep = taking && self.queue.slots() >= width;
+
             if taking && !keep {
                 lost += 1;
             }
             let mut ear = self.ear.as_mut().filter(|ear| ear.slots() >= width);
+
             for (channel, sample) in frame.chain(std::iter::repeat(0.0)).take(width).enumerate() {
                 if sample.is_finite() {
                     loudest[channel] = loudest[channel].max(sample.abs());
                 }
+
                 if keep {
                     let _ = self.queue.push(sample);
                 }
+
                 if let Some(ear) = ear.as_mut() {
                     let _ = ear.push(sample);
                 }
             }
         }
+
         for (peak, heard) in self.heard.peaks.iter().zip(&loudest[..width]) {
             note(peak, *heard);
         }
+
         if lost > 0 {
             self.heard.lost.fetch_add(lost, Ordering::Relaxed);
         }
@@ -238,6 +246,7 @@ impl Drop for Input {
     fn drop(&mut self) {
         self.quit.store(true, Ordering::Relaxed);
         self.orders = None;
+
         for thread in [self.host.take(), self.keeper.take()].into_iter().flatten() {
             thread.thread().unpark();
             let _ = thread.join();
@@ -274,6 +283,7 @@ impl TakeFile {
             return Ok(());
         }
         let first = self.channels.first() as usize;
+
         for sample in &frame[first..first + self.channels.width() as usize] {
             self.out.write_all(&sample.to_le_bytes())?;
         }
@@ -312,6 +322,7 @@ fn drain(
     waiting.extend_from_slice(back);
     chunk.commit_all();
     let mut steps = Vec::new();
+
     for frame in waiting.chunks_exact(width) {
         for file in files.iter_mut() {
             file.keep(frame).map_err(|why| named(&file.path, why))?;
@@ -322,14 +333,17 @@ fn drain(
         });
         shaping.loudest = shaping.loudest.max(loudest);
         shaping.counted += 1;
+
         if shaping.counted >= per_step {
             steps.push(shaping.loudest.min(1.0));
             *shaping = Shaping::default();
         }
     }
+
     if !steps.is_empty() {
         if let Ok(mut kept) = shape.lock() {
             kept.extend(steps);
+
             if kept.len() > SHAPE_KEPT {
                 let over = kept.len() - SHAPE_KEPT;
                 kept.drain(..over);
@@ -359,10 +373,12 @@ fn keep_takes(mut queue: Consumer<f32>, width: usize, heard: Arc<Heard>, shape: 
         match orders.recv_timeout(KEEPER_RESTS_FOR) {
             Ok(Order::Begin(takes, reply)) => {
                 heard.taking.store(false, Ordering::Release);
+
                 if let Ok(mut kept) = shape.lock() {
                     kept.clear();
                 }
                 shaping = Shaping::default();
+
                 while queue.pop().is_ok() {}
                 let made: Result<Vec<TakeFile>, String> =
                     takes.iter().map(|(path, channels)| TakeFile::create(path, *channels, rate).map_err(|why| named(path, why))).collect();
@@ -395,9 +411,11 @@ fn keep_takes(mut queue: Consumer<f32>, width: usize, heard: Arc<Heard>, shape: 
                 let mut files = std::mem::take(&mut open);
                 let _ = drain(&mut files, &mut queue, width, &mut waiting, &shape, &mut shaping, per_step);
                 let _ = close_all(files, 0);
+
                 return;
             }
         }
+
         if !open.is_empty() && trouble.is_none() {
             if let Err(why) = drain(&mut open, &mut queue, width, &mut waiting, &shape, &mut shaping, per_step) {
                 heard.taking.store(false, Ordering::Release);
@@ -419,6 +437,7 @@ fn listen(choice: InputChoice, heard: Arc<Heard>, quit: Arc<AtomicBool>, opened:
         let _ = opened.send(Ok(ends));
         let began = Instant::now();
         let mut made: u64 = 0;
+
         while !quit.load(Ordering::Relaxed) {
             let due = (began.elapsed().as_secs_f64() * PRACTICE_RATE as f64) as u64;
             let first_at = began + Duration::from_secs_f64(made as f64 / PRACTICE_RATE as f64);
@@ -426,11 +445,13 @@ fn listen(choice: InputChoice, heard: Arc<Heard>, quit: Arc<AtomicBool>, opened:
             made = due;
             thread::park_timeout(Duration::from_millis(10));
         }
+
         return;
     }
     match open_device(&choice, heard) {
         Ok((stream, ends)) => {
             let _ = opened.send(Ok(ends));
+
             while !quit.load(Ordering::Relaxed) {
                 thread::park_timeout(Duration::from_millis(200));
             }
@@ -474,6 +495,7 @@ fn sound_card_of(name: &str) -> Option<&str> {
 
 fn beside_the_output(offered: &Offered) -> Option<String> {
     let output = offered.output.as_deref()?;
+
     if offered.listed.iter().any(|name| name == output) {
         return Some(output.to_string());
     }
@@ -486,21 +508,25 @@ fn order_to_try(choice: &InputChoice, offered: &Offered) -> Vec<String> {
         return beside_the_output(offered).into_iter().collect();
     }
     let mut order: Vec<String> = Vec::new();
+
     if let InputChoice::Named(wanted) = choice {
         if offered.listed.contains(wanted) {
             order.push(wanted.clone());
         }
     }
+
     if let Some(beside) = beside_the_output(offered) {
         if !order.contains(&beside) {
             order.push(beside);
         }
     }
+
     if let Some(usual) = offered.usual.as_ref() {
         if offered.listed.contains(usual) && !order.contains(usual) {
             order.push(usual.clone());
         }
     }
+
     for name in &offered.listed {
         if !order.contains(name) {
             order.push(name.clone());
@@ -519,6 +545,7 @@ fn devices_to_try(choice: &InputChoice) -> Result<Vec<cpal::Device>, String> {
         host.input_devices().map_err(|why| why.to_string())?.collect()
     };
     let usual = if one_device_both_ways { None } else { host.default_input_device() };
+
     if let Some(usual) = usual.as_ref() {
         if !pool.iter().any(|device| named_of(device) == named_of(usual)) {
             pool.push(usual.clone());
@@ -534,10 +561,12 @@ fn devices_to_try(choice: &InputChoice) -> Result<Vec<cpal::Device>, String> {
         .into_iter()
         .filter_map(|name| pool.iter().find(|device| named_of(device) == name).cloned())
         .collect();
+
     if order.is_empty() {
         if one_device_both_ways {
             return Err("the ASIO driver is not open, so there is nothing to record from".to_string());
         }
+
         return Err("no recording input found".to_string());
     }
     Ok(order)
@@ -545,9 +574,11 @@ fn devices_to_try(choice: &InputChoice) -> Result<Vec<cpal::Device>, String> {
 
 fn settings_for(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, String> {
     let asked = device.default_input_config();
+
     if let Ok(usual) = asked {
         return Ok(usual);
     }
+
     if crate::devices::one_device_both_ways() {
         let why = asked.err().map(|why| why.to_string()).unwrap_or_default();
         return Err(format!("the ASIO driver would not say how it records ({why})"));
@@ -561,6 +592,7 @@ fn settings_for(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, St
 
 fn open_device(choice: &InputChoice, heard: Arc<Heard>) -> Result<(cpal::Stream, Opened), String> {
     let mut refused = Vec::new();
+
     for device in devices_to_try(choice)? {
         match open_one(&device, heard.clone()) {
             Ok(working) => return Ok(working),
@@ -731,6 +763,7 @@ mod tests {
     #[test]
     fn the_peak_is_the_loudest_since_the_last_look() {
         let peak = AtomicU32::new(0);
+
         for heard in [0.25, -0.75, 0.5, f32::NAN] {
             note(&peak, heard);
         }
@@ -797,6 +830,7 @@ mod tests {
     #[test]
     fn the_shape_of_a_take_shows_only_the_input_being_recorded() {
         let (mut producer, mut queue) = RingBuffer::new(64);
+
         for _ in 0..4 {
             producer.push(0.25).unwrap();
             producer.push(0.9).unwrap();

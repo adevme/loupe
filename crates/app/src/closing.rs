@@ -61,6 +61,7 @@ pub fn window_closed(window: window::Id, main: window::Id, mixer: Option<window:
     if going {
         return Closing::Ignore;
     }
+
     if mixer == Some(window) {
         return Closing::Redock;
     }
