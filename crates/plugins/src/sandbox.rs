@@ -59,6 +59,7 @@ const MOST_WINDOW_TROUBLES: usize = 16;
 
 pub fn a_window_failed(why: String) {
     let mut held = WINDOWS_THAT_FAILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
     if held.len() < MOST_WINDOW_TROUBLES {
         held.push(why);
     }
@@ -146,6 +147,7 @@ impl ToHost {
             return Handed::Deaf;
         }
         let Some(bytes) = self.bytes.as_mut() else { return Handed::Deaf };
+
         if bytes.push_entire_slice(message).is_err() {
             return Handed::NoRoom;
         }
@@ -163,9 +165,11 @@ impl ToHost {
             let (_, rest) = bytes.push_partial_slice(left);
             left = rest;
             self.writer.unpark();
+
             if left.is_empty() {
                 return Handed::Whole;
             }
+
             if Instant::now() >= until {
                 return Handed::NoRoom;
             }
@@ -184,9 +188,11 @@ impl Drop for ToHost {
 fn write_for(mut pipe: impl Write, mut waiting: Consumer<u8>, deaf: Arc<AtomicBool>) {
     loop {
         let ready = waiting.slots();
+
         if ready == 0 {
             if waiting.is_abandoned() {
                 fence(Ordering::Acquire);
+
                 if waiting.is_empty() {
                     return;
                 }
@@ -199,6 +205,7 @@ fn write_for(mut pipe: impl Write, mut waiting: Consumer<u8>, deaf: Arc<AtomicBo
         let (front, back) = chunk.as_slices();
         let wrote = pipe.write_all(front).and_then(|()| pipe.write_all(back)).and_then(|()| pipe.flush());
         chunk.commit_all();
+
         if wrote.is_err() {
             deaf.store(true, Ordering::Release);
             return;
@@ -245,9 +252,11 @@ impl Sandbox {
             return Err(format!("Loupe cannot find its plugin host at {}. Install Loupe again to put it back.", host.display()));
         }
         let mut command = Command::new(host);
+
         if let Some(root) = crate::presets::root() {
             command.env(crate::presets::FOLDER_VARIABLE, root);
         }
+
         if let Some(chrome) = crate::chrome::worn() {
             command.env(crate::chrome::CHROME_VARIABLE, chrome.to_text());
         }
@@ -304,6 +313,7 @@ impl Sandbox {
     fn gather_all(&mut self, asks: &[Ask]) {
         self.outgoing.clear();
         self.outgoing.extend_from_slice(&self.pending);
+
         for ask in asks {
             let _ = ask.write(&mut self.outgoing);
         }
@@ -373,14 +383,17 @@ impl Sandbox {
         }
         self.take_what_came_late()?;
         self.gather(&ask);
+
         if !self.hand_over_in_time(within)? {
             self.fell_behind()?;
             return Ok(None);
         }
         self.expect(Want::Line)?;
+
         if !self.owed.is_empty() {
             self.owed.push_back(Want::Line);
             self.fell_behind()?;
+
             return Ok(None);
         }
         match self.gets.recv_timeout(within) {
@@ -404,19 +417,24 @@ impl Sandbox {
         self.take_what_came_late()?;
         let began = Instant::now();
         self.gather_all(asks);
+
         if !self.hand_over_in_time(within)? {
             self.fell_behind()?;
             return Ok(vec![Reply::Trouble("The plugin host is busy. Try opening its window again.".into())]);
         }
+
         for _ in asks {
             self.expect(Want::Line)?;
         }
+
         if !self.owed.is_empty() {
             self.owed.extend(asks.iter().map(|_| Want::Line));
             self.fell_behind()?;
+
             return Ok(Vec::new());
         }
         let mut replies = Vec::with_capacity(asks.len());
+
         for at in 0..asks.len() {
             match self.gets.recv_timeout(within.saturating_sub(began.elapsed())) {
                 Ok(got) => {
@@ -426,6 +444,7 @@ impl Sandbox {
                 Err(RecvTimeoutError::Timeout) => {
                     self.owed.extend((at..asks.len()).map(|_| Want::Line));
                     self.fell_behind()?;
+
                     return Ok(replies);
                 }
                 Err(RecvTimeoutError::Disconnected) => return Err(self.give_up("the plugin crashed")),
@@ -497,6 +516,7 @@ impl Sandbox {
         EXCHANGES.fetch_add(1, Ordering::Relaxed);
         EXCHANGE_NANOS.fetch_add(took, Ordering::Relaxed);
         EXCHANGE_SLOWEST_NANOS.fetch_max(took, Ordering::Relaxed);
+
         if matches!(went, Ok(Ran::Late)) {
             EXCHANGES_LATE.fetch_add(1, Ordering::Relaxed);
         }
@@ -508,15 +528,18 @@ impl Sandbox {
             return Err("the plugin host is gone".into());
         }
         self.take_what_came_late()?;
+
         if !self.owed.is_empty() {
             self.fell_behind()?;
             return Ok(Ran::Late);
         }
         self.gather(&ask);
         let _ = write_block(&mut self.outgoing, audio);
+
         if !side.is_empty() {
             let _ = write_block(&mut self.outgoing, side);
         }
+
         if !self.hand_over_in_time(within)? {
             self.fell_behind()?;
             return Ok(Ran::Late);
@@ -544,6 +567,7 @@ impl Sandbox {
 
     fn reply_within(&mut self, within: Duration) -> Result<Got, RecvTimeoutError> {
         let began = Instant::now();
+
         while began.elapsed() < SPIN_FOR_A_REPLY.min(within) {
             match self.gets.try_recv() {
                 Ok(got) => return Ok(got),
@@ -601,6 +625,7 @@ impl Sandbox {
 
     fn fell_behind(&mut self) -> Result<(), String> {
         let since = *self.late_since.get_or_insert_with(Instant::now);
+
         if since.elapsed() >= SILENT_FOR_TOO_LONG {
             return Err(self.give_up("the plugin stopped answering, so the song carried on without it"));
         }
@@ -679,6 +704,7 @@ fn read_for(out: impl Read, _asked: Receiver<Want>, sends: Sender<Got>, tells: S
                 Ok(Came::Line(line)) => Got::Line(line),
                 Err(_) => Got::Gone,
             };
+
             if let Got::Line(line) = &came {
                 match Reply::read(line) {
                     Some(Reply::LatencyMoved { seat, frames }) => {
@@ -696,6 +722,7 @@ fn read_for(out: impl Read, _asked: Receiver<Want>, sends: Sender<Got>, tells: S
             break came;
         };
         let gone = matches!(got, Got::Gone);
+
         if sends.send(got).is_err() || gone {
             return;
         }
@@ -708,6 +735,7 @@ impl Sandbox {
             return;
         }
         self.gather(&Ask::Quit);
+
         if matches!(self.to_host.bit_by_bit(&self.outgoing, Instant::now() + GOODBYE_PATIENCE), Handed::Whole) {
             self.pending.clear();
         }
@@ -725,12 +753,14 @@ pub fn see_them_out(mut hosts: Vec<&mut Sandbox>) {
         host.say_bye();
     }
     let since = Instant::now();
+
     while !hosts.iter_mut().all(|host| host.has_gone()) {
         if since.elapsed() >= GOODBYE_PATIENCE {
             break;
         }
         std::thread::sleep(BETWEEN_GOODBYE_LOOKS);
     }
+
     for host in hosts.iter_mut() {
         host.put_down();
     }
@@ -741,6 +771,7 @@ impl Drop for Sandbox {
         if !self.lost {
             self.say_bye();
             let since = Instant::now();
+
             while !self.has_gone() && since.elapsed() < GOODBYE_PATIENCE {
                 std::thread::sleep(BETWEEN_GOODBYE_LOOKS);
             }
@@ -798,6 +829,7 @@ fn tie_to_this_thread(command: &mut Command) {
     unsafe {
         command.pre_exec(move || {
             prctl(SET_PARENT_DEATH_SIGNAL, KILL, 0, 0, 0);
+
             if getppid() != loupe {
                 _exit(0);
             }
@@ -860,6 +892,7 @@ fn the_job_loupe_closes_when_it_goes() -> Option<usize> {
     static JOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     *JOB.get_or_init(|| unsafe {
         let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+
         if job.is_null() {
             return None;
         }
@@ -871,6 +904,7 @@ fn the_job_loupe_closes_when_it_goes() -> Option<usize> {
             &mut limits as *mut JobLimits as *mut c_void,
             std::mem::size_of::<JobLimits>() as u32,
         );
+
         if told == 0 {
             return None;
         }
@@ -887,6 +921,7 @@ fn start_so_it_dies_with_us(mut command: Command) -> std::io::Result<Child> {
         fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
     }
     let child = command.spawn()?;
+
     if let Some(job) = the_job_loupe_closes_when_it_goes() {
         unsafe {
             AssignProcessToJobObject(job as *mut c_void, child.as_raw_handle() as *mut c_void);
@@ -953,9 +988,11 @@ mod orphan_tests {
         let gave_up = Instant::now();
         let host = loop {
             let said = std::fs::read_to_string(&pid_file).unwrap_or_default();
+
             if let Ok(pid) = said.trim().parse::<u32>() {
                 break pid;
             }
+
             if gave_up.elapsed() > Duration::from_secs(30) {
                 let _ = loupe.kill();
                 let _ = std::fs::remove_dir_all(&folder);
@@ -967,6 +1004,7 @@ mod orphan_tests {
         loupe.kill().expect("Loupe is killed outright");
         loupe.wait().expect("Loupe is gone");
         let gave_up = Instant::now();
+
         while still_about(host) {
             if gave_up.elapsed() > Duration::from_secs(15) {
                 let _ = std::fs::remove_dir_all(&folder);
@@ -1005,6 +1043,7 @@ mod chord_tests {
     #[test]
     fn each_chord_lands_on_its_own_and_nothing_else() {
         let _turn = one_at_a_time();
+
         for chord in CHORDS {
             let wanted = match chord {
                 Reply::SaveTheSong => (true, false, false),
@@ -1021,6 +1060,7 @@ mod chord_tests {
         let _turn = one_at_a_time();
         let both: Vec<_> =
             (0..2).map(|_| std::thread::spawn(|| remember_the_chord(&Reply::SaveTheSong))).collect();
+
         for one in both {
             assert!(one.join().expect("both hosts asked"));
         }
@@ -1033,6 +1073,7 @@ mod chord_tests {
         let _turn = one_at_a_time();
         let both: Vec<_> =
             (0..2).map(|_| std::thread::spawn(|| remember_the_chord(&Reply::UndoAnEdit))).collect();
+
         for one in both {
             assert!(one.join().expect("both hosts asked"));
         }
@@ -1043,6 +1084,7 @@ mod chord_tests {
     #[test]
     fn an_ordinary_reply_is_not_a_chord() {
         let _turn = one_at_a_time();
+
         for reply in [Reply::Fine, Reply::Edited(true), Reply::Fell(2), Reply::Value(0.5)] {
             assert!(!remember_the_chord(&reply), "{reply:?} was taken for a chord");
         }
@@ -1211,9 +1253,11 @@ mod stalled_host_tests {
         let mut audio = vec![[0.5f32; 2]; 4_096];
         let side = vec![[0.25f32; 2]; 4_096];
         let began = Instant::now();
+
         for _ in 0..4 {
             assert_eq!(host.run_within(&mut audio, &side, None, Duration::from_millis(5)), Ok(Ran::Late));
         }
+
         for knob in 0..20_000 {
             assert_eq!(host.ask_within(Ask::Turn { knob, value: 0.5 }, Duration::from_millis(1)), Ok(None));
         }

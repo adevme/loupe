@@ -150,6 +150,7 @@ impl Compressor {
 
     fn detect(&mut self, frame: &Frame) -> f32 {
         let (mut left, mut right) = (frame[0], frame[1]);
+
         if self.side_chain_on {
             left = self.side_filter.run(&self.side_chain, 0, left);
             right = self.side_filter.run(&self.side_chain, 1, right);
@@ -195,11 +196,13 @@ impl Effect for Compressor {
 
     fn prepare(&mut self, rate: f32) {
         self.rate = rate;
+
         for smoothed in [&mut self.makeup, &mut self.mix, &mut self.output] {
             smoothed.prepare(rate);
         }
         self.read_knobs();
         self.values.take_change();
+
         for smoothed in [&mut self.makeup, &mut self.mix, &mut self.output] {
             smoothed.snap();
         }
@@ -218,10 +221,12 @@ impl Effect for Compressor {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         for frame in audio.iter_mut() {
             let input = frame[0].abs().max(frame[1].abs());
             let level = self.detect(frame);
             let wanted = self.curve.reduction(level);
+
             if wanted < self.reduction {
                 self.reduction = wanted + (self.reduction - wanted) * self.attack;
             } else {
@@ -274,6 +279,7 @@ mod tests {
     #[test]
     fn range_caps_how_far_it_turns_down() {
         let mut compressor = ready();
+
         for (id, value) in [("knee", 0.0), ("range", 3.0), ("ratio", 20.0), ("threshold", -40.0)] {
             compressor.set_by_id(id, value);
         }
@@ -297,6 +303,7 @@ mod tests {
     #[test]
     fn auto_gain_brings_a_full_scale_sound_back_up_halfway() {
         let mut compressor = ready();
+
         for (id, value) in [("knee", 0.0), ("auto_gain", 1.0)] {
             compressor.set_by_id(id, value);
         }

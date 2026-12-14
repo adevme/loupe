@@ -43,6 +43,7 @@ pub struct Doubler {
 }
 fn read_tape(tape: &[f32], writing: usize, back: f32) -> f32 {
     let len = tape.len();
+
     if len == 0 {
         return 0.0;
     }
@@ -79,6 +80,7 @@ impl Doubler {
         let detune = self.values.get(DETUNE) / 100.0 * WIDEST_DETUNE_CENTS;
         let wander = self.values.get(WANDER) / 100.0;
         self.voice.clear();
+
         for which in 0..self.voices {
             let lean = match self.voices {
                 1 => 0.0,
@@ -127,6 +129,7 @@ impl Effect for Doubler {
             side.iter_mut().for_each(|sample| *sample = 0.0);
         }
         self.writing = 0;
+
         for voice in self.voice.iter_mut() {
             voice.at = voice.centre;
             voice.turn = 0.0;
@@ -136,14 +139,17 @@ impl Effect for Doubler {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         if self.voice.is_empty() {
             return;
         }
         let room = self.tape[0].len();
+
         for frame in audio.iter_mut() {
             self.tape[0][self.writing] = frame[0];
             self.tape[1][self.writing] = frame[1];
             let (mut left, mut right) = (0.0, 0.0);
+
             for voice in self.voice.iter_mut() {
                 voice.turn = (voice.turn + voice.step) % 1.0;
                 let swing = (voice.turn * std::f32::consts::TAU).sin();
@@ -217,6 +223,7 @@ mod tests {
         let plain = tone(0.5);
         let mut audio = plain.clone();
         doubler.process(&mut audio);
+
         for (was, now) in plain.iter().zip(&audio) {
             assert!((was[0] - now[0]).abs() < 1e-6, "nothing is added at no mix");
         }

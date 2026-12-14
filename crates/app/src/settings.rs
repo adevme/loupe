@@ -130,6 +130,7 @@ pub fn typed_number(text: &str) -> bool {
 
 fn whole_in(text: &str, range: &std::ops::RangeInclusive<u32>) -> Option<u32> {
     let text = text.trim();
+
     if text.is_empty() || !text.chars().all(|c| c.is_ascii_digit()) || text.len() > LONGEST_NUMBER {
         return None;
     }
@@ -209,6 +210,7 @@ pub fn save(key: &str, value: &str) -> Result<(), String> {
         .lines()
         .map(|line| {
             let holds_key = line.split_once('=').is_some_and(|(found, _)| found.trim() == key);
+
             if holds_key && !replaced {
                 replaced = true;
                 entry.clone()
@@ -217,9 +219,11 @@ pub fn save(key: &str, value: &str) -> Result<(), String> {
             }
         })
         .collect();
+
     if !replaced {
         lines.push(entry);
     }
+
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     }
@@ -255,6 +259,7 @@ fn settings_path() -> Option<PathBuf> {
 pub fn entries(text: &str) -> impl Iterator<Item = (usize, &str, &str)> {
     text.lines().enumerate().filter_map(|(i, line)| {
         let line = line.trim();
+
         if line.is_empty() || line.starts_with('#') {
             return None;
         }
@@ -339,6 +344,7 @@ mod tests {
         for (text, bars) in [("0", 0), ("1", 1), (" 2 ", 2), ("4", 4)] {
             assert_eq!(count_in_from(text), Some(bars));
         }
+
         for bad in ["3", "8", "+1", "-1", "", "1.0", "two", "04"] {
             assert_eq!(count_in_from(bad), None, "{bad} was accepted");
         }
@@ -349,11 +355,13 @@ mod tests {
         assert_eq!(autosave_minutes_from("2"), Ok(2));
         assert_eq!(autosave_minutes_from(" 0 "), Ok(0));
         assert_eq!(autosave_minutes_from("60"), Ok(60));
+
         for bad in ["61", "-1", "1.5", "", "two", "999", "0x2", "1e1", "+3"] {
             assert!(autosave_minutes_from(bad).is_err(), "{bad} was accepted");
         }
         assert_eq!(backups_kept_from("1"), Ok(1));
         assert_eq!(backups_kept_from("100"), Ok(100));
+
         for bad in ["0", "101", "", "-5", "ten", "20.0"] {
             assert!(backups_kept_from(bad).is_err(), "{bad} was accepted");
         }

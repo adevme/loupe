@@ -6,12 +6,14 @@ use loupe_plugins::wire::{Ask, Reply};
 fn main() {
     let Some(path) = std::env::args().nth(1) else {
         println!("give me a plugin path");
+
         return;
     };
     let mut box_ = match Sandbox::start(&host_beside_us()) {
         Ok(it) => it,
         Err(why) => {
             println!("host would not start: {why}");
+
             return;
         }
     };
@@ -19,6 +21,7 @@ fn main() {
         Ok(Reply::Loaded { .. }) => println!("loaded"),
         Ok(Reply::Trouble(why)) | Err(why) => {
             println!("could not load: {why}");
+
             return;
         }
         Ok(other) => println!("odd reply {other:?}"),
@@ -33,6 +36,7 @@ fn main() {
     let before = audio.iter().fold(0.0f32, |top, f| top.max(f[0].abs()));
     let began = Instant::now();
     let rounds = 200;
+
     for _ in 0..rounds {
         if let Err(why) = box_.run(&mut audio) {
             println!("stopped: {why}");

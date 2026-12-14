@@ -181,6 +181,7 @@ impl Synth {
                 self.sustain
             }
         };
+
         if seconds < held {
             while_held(seconds)
         } else {
@@ -191,6 +192,7 @@ impl Synth {
 
     fn sample(&self, key: u8, seconds: f32, held: f32, rate: f32) -> f32 {
         let level = self.envelope(seconds, held);
+
         if level <= 0.0 {
             return 0.0;
         }
@@ -266,10 +268,12 @@ impl Instrument {
             let rate_f = rate as f32;
             let held = note.len as f32 / rate_f;
             let level = note.velocity.clamp(0.0, 1.0);
+
             for (i, frame) in out.iter_mut().enumerate() {
                 let at = since_start + i as Frames;
                 let place = at as f64 * speed;
                 let whole = place as usize;
+
                 if whole + 1 >= frames.len() {
                     break;
                 }
@@ -279,11 +283,13 @@ impl Instrument {
                 frame[0] += (a[0] + (b[0] - a[0]) * part) * shaped;
                 frame[1] += (a[1] + (b[1] - a[1]) * part) * shaped;
             }
+
             return;
         }
         let rate_f = rate as f32;
         let held = note.len as f32 / rate_f;
         let level = note.velocity.clamp(0.0, 1.0);
+
         for (i, frame) in out.iter_mut().enumerate() {
             let at = since_start + i as Frames;
             let seconds = at as f32 / rate_f;
@@ -390,6 +396,7 @@ mod tests {
         let note = Note { key: 64, start: 0, len: 9_000, velocity: 0.8 };
         let whole = rendered(synth, note, 30_000);
         let mut pieces = vec![[0.0f32; 2]; 30_000];
+
         for (n, part) in pieces.chunks_mut(777).enumerate() {
             synth.play(&note, (n * 777) as Frames, part, |_| 1.0, RATE);
         }
@@ -420,6 +427,7 @@ mod tests {
     #[test]
     fn every_drum_hits_and_fades_within_its_tail() {
         let kit = Instrument::Drums;
+
         for key in [36, 37, 38, 39, 42, 45, 46, 49] {
             let out = rendered(kit, Note { key, start: 0, len: 100, velocity: 1.0 }, (RATE as f32 * 1.5) as usize);
             let hit = rms(&out[..2_400]);

@@ -93,15 +93,19 @@ impl Oversampler {
 
     fn run(&mut self, channel: usize, x: f32, mut bend: impl FnMut(f32) -> f32) -> f32 {
         let mut out = 0.0;
+
         for step in 0..OVERSAMPLE {
             let mut v = if step == 0 { x * OVERSAMPLE as f32 } else { 0.0 };
+
             for filter in self.up_filters.iter_mut() {
                 v = filter.run(&self.up, channel, v);
             }
             v = bend(v);
+
             for filter in self.down_filters.iter_mut() {
                 v = filter.run(&self.down, channel, v);
             }
+
             if step == 0 {
                 out = v;
             }
@@ -197,11 +201,13 @@ impl Effect for Saturation {
         self.oversampler = Oversampler::new(rate);
         self.dc = (-std::f32::consts::TAU * DC_HZ / rate).exp();
         self.level_fall = decay_per_sample(LEVEL_MS, rate);
+
         for smoothed in [&mut self.drive, &mut self.mix, &mut self.output] {
             smoothed.prepare(rate);
         }
         self.read_knobs();
         self.values.take_change();
+
         for smoothed in [&mut self.drive, &mut self.mix, &mut self.output] {
             smoothed.snap();
         }
@@ -223,12 +229,14 @@ impl Effect for Saturation {
             self.read_knobs();
         }
         let style = self.style;
+
         for frame in audio.iter_mut() {
             let drive = self.drive.next();
             let mix = self.mix.next();
             let output = self.output.next();
             let dry = *frame;
             let mut wet = [0.0f32; 2];
+
             for channel in 0..2 {
                 let bent = self.oversampler.run(channel, dry[channel], |x| shape(style, x * drive));
                 let blocked = bent - self.dc_in[channel] + self.dc * self.dc_out[channel];
@@ -240,18 +248,21 @@ impl Effect for Saturation {
             let heard_out = wet[0] * wet[0] + wet[1] * wet[1];
             self.level_in = heard_in + (self.level_in - heard_in) * self.level_fall;
             self.level_out = heard_out + (self.level_out - heard_out) * self.level_fall;
+
             if self.auto_gain && self.level_out > QUIETEST_LEVEL {
                 let wanted = (self.level_in / self.level_out).sqrt().clamp(LEAST_MAKEUP, MOST_MAKEUP);
                 self.makeup = wanted + (self.makeup - wanted) * self.level_fall;
             } else if !self.auto_gain {
                 self.makeup = 1.0;
             }
+
             for channel in 0..2 {
                 frame[channel] = (dry[channel] + (wet[channel] * self.makeup - dry[channel]) * mix) * output;
             }
         }
         self.oversampler.settle();
         self.tone_filter.settle();
+
         for channel in 0..2 {
             self.dc_out[channel] = settled(self.dc_out[channel]);
         }
@@ -267,6 +278,7 @@ mod tests {
 
     fn harmonic(audio: &[Frame], rate: f32, hz: f32) -> f32 {
         let (mut re, mut im) = (0.0f64, 0.0f64);
+
         for (i, frame) in audio.iter().enumerate() {
             let phase = std::f64::consts::TAU * hz as f64 * i as f64 / rate as f64;
             re += frame[0] as f64 * phase.cos();

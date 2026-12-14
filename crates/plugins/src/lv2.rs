@@ -50,6 +50,7 @@ pub fn plugins_in(bundle: &Path) -> Vec<Described> {
     };
     let prefixes = prefixes_of(&manifest);
     let mut out = Vec::new();
+
     for block in blocks_of(&manifest) {
         if !block.body.contains("lv2:Plugin") && !block.body.contains("#Plugin") {
             continue;
@@ -59,9 +60,11 @@ pub fn plugins_in(bundle: &Path) -> Vec<Described> {
         let long = expand(&block.subject, &prefixes);
         let mut name = long.trim_end_matches('/').rsplit('/').next().unwrap_or(&long).to_string();
         let mut ports = Vec::new();
+
         if let Some(also) = also {
             if let Ok(detail) = std::fs::read_to_string(bundle.join(&also)) {
                 let region = region_for(&detail, &block.subject, &long);
+
                 if let Some(said) = quoted_after(region, "doap:name") {
                     name = said;
                 }
@@ -75,6 +78,7 @@ pub fn plugins_in(bundle: &Path) -> Vec<Described> {
 
 fn prefixes_of(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
+
     for line in text.lines() {
         let line = line.trim();
         let Some(rest) = line.strip_prefix("@prefix") else { continue };
@@ -92,6 +96,7 @@ fn expand(subject: &str, prefixes: &[(String, String)]) -> String {
         return subject.to_string();
     }
     let Some((short, rest)) = subject.split_once(':') else { return subject.to_string() };
+
     for (name, base) in prefixes {
         if name == short {
             return format!("{base}{rest}");
@@ -123,16 +128,21 @@ fn blocks_of(text: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut subject = String::new();
     let mut body = String::new();
+
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim_end();
+
         if line.trim_start().starts_with('@') {
             continue;
         }
+
         if subject.is_empty() {
             let bare = line.trim();
+
             if bare.is_empty() {
                 continue;
             }
+
             if line.starts_with(char::is_whitespace) {
                 continue;
             }
@@ -145,6 +155,7 @@ fn blocks_of(text: &str) -> Vec<Block> {
             };
             subject = named;
             body = format!("{rest}\n");
+
             if rest.trim_end().ends_with('.') {
                 blocks.push(Block { subject: std::mem::take(&mut subject), body: std::mem::take(&mut body) });
             }
@@ -152,10 +163,12 @@ fn blocks_of(text: &str) -> Vec<Block> {
         }
         body.push_str(line);
         body.push('\n');
+
         if line.trim_end().ends_with('.') {
             blocks.push(Block { subject: std::mem::take(&mut subject), body: std::mem::take(&mut body) });
         }
     }
+
     if !subject.is_empty() {
         blocks.push(Block { subject, body });
     }
@@ -187,10 +200,12 @@ fn number_after(text: &str, key: &str) -> Option<f32> {
 
 fn ports_in(region: &str) -> Vec<Port> {
     let mut ports = Vec::new();
+
     if let Some(start) = region.find("lv2:port") {
         let rest = &region[start + "lv2:port".len()..];
         let stop = rest.find("\n\t.").or_else(|| rest.find("\n.")).unwrap_or(rest.len());
         let region = &rest[..stop];
+
         for chunk in region.split('[').skip(1) {
             let chunk = chunk.split(']').next().unwrap_or("");
             let Some(index) = number_after(chunk, "lv2:index") else { continue };
@@ -253,9 +268,11 @@ impl Effect {
         let wanted = library.described.get(index).ok_or("that bundle has no such plugin")?.clone();
         let ins: Vec<_> = wanted.ports.iter().filter(|port| port.audio && port.input && !port.sidechain).collect();
         let outs: Vec<_> = wanted.ports.iter().filter(|port| port.audio && !port.input).collect();
+
         if wanted.ports.is_empty() {
             return Err("Loupe could not read this plugin's ports".into());
         }
+
         if ins.len() > 2 || outs.is_empty() || outs.len() > 2 {
             return Err("Loupe only hosts LV2 plugins with one or two audio channels".into());
         }
@@ -266,16 +283,20 @@ impl Effect {
                 .get::<unsafe extern "C" fn(u32) -> *const Descriptor>(b"lv2_descriptor\0")
                 .map_err(|_| "this file is not an LV2 plugin".to_string())?;
             let mut descriptor = std::ptr::null();
+
             for at in 0..64u32 {
                 let one = find(at);
+
                 if one.is_null() {
                     break;
                 }
+
                 if CStr::from_ptr((*one).uri) == uri.as_c_str() {
                     descriptor = one;
                     break;
                 }
             }
+
             if descriptor.is_null() {
                 return Err("the plugin does not know that name".into());
             }
@@ -283,6 +304,7 @@ impl Effect {
             let none: *const Feature = std::ptr::null();
             let make = (*descriptor).instantiate.ok_or("the plugin cannot be made")?;
             let handle = make(descriptor, rate, here.as_ptr(), &none);
+
             if handle.is_null() {
                 return Err("the plugin would not start up".into());
             }
@@ -307,21 +329,26 @@ impl Effect {
                 _library: library,
             };
             let connect = (*descriptor).connect_port.ok_or("the plugin has no ports to connect")?;
+
             for (slot, port) in wanted.ports.iter().enumerate() {
                 let data: *mut c_void = if port.audio && port.input && port.sidechain {
                     let which = effect.side_at.iter().position(|other| *other == slot).unwrap_or(0);
+
                     if which == 0 { effect.side_left.as_mut_ptr() as *mut c_void } else { effect.side_right.as_mut_ptr() as *mut c_void }
                 } else if port.audio && port.input {
                     let which = ins.iter().position(|other| other.index == port.index).unwrap_or(0);
+
                     if which == 0 { effect.left.as_mut_ptr() as *mut c_void } else { effect.right.as_mut_ptr() as *mut c_void }
                 } else if port.audio {
                     let which = outs.iter().position(|other| other.index == port.index).unwrap_or(0);
+
                     if which == 0 { effect.out_left.as_mut_ptr() as *mut c_void } else { effect.out_right.as_mut_ptr() as *mut c_void }
                 } else {
                     effect.controls[slot..].as_mut_ptr() as *mut c_void
                 };
                 connect(handle, port.index, data);
             }
+
             if let Some(wake) = (*descriptor).activate {
                 wake(handle);
             }
@@ -340,10 +367,12 @@ impl Effect {
 
     fn process_piece(&mut self, audio: &mut [[f32; 2]], side: &[[f32; 2]]) {
         let frames = audio.len().min(self.left.len());
+
         for (i, frame) in audio.iter().take(frames).enumerate() {
             self.left[i] = frame[0];
             self.right[i] = frame[1];
         }
+
         for i in 0..frames {
             let frame = side.get(i).copied().unwrap_or([0.0; 2]);
             self.side_left[i] = frame[0];
@@ -354,6 +383,7 @@ impl Effect {
                 run(self.handle, frames as u32);
             }
         }
+
         for (i, frame) in audio.iter_mut().take(frames).enumerate() {
             frame[0] = self.out_left[i];
             frame[1] = self.out_right[i];
@@ -375,6 +405,7 @@ impl Effect {
 
     pub fn save(&self) -> Result<Vec<u8>, String> {
         let mut out = Vec::with_capacity(self.controls.len() * 4);
+
         for value in &self.controls {
             out.extend_from_slice(&value.to_le_bytes());
         }
@@ -385,9 +416,11 @@ impl Effect {
         if state.is_empty() {
             return Ok(());
         }
+
         if state.len() != self.controls.len() * 4 {
             return Err("those settings are not for this plugin".into());
         }
+
         for (slot, four) in state.chunks_exact(4).enumerate() {
             self.controls[slot] = f32::from_le_bytes([four[0], four[1], four[2], four[3]]);
         }
@@ -401,6 +434,7 @@ impl Drop for Effect {
             if let Some(sleep) = (*self.descriptor).deactivate {
                 sleep(self.handle);
             }
+
             if let Some(gone) = (*self.descriptor).cleanup {
                 gone(self.handle);
             }

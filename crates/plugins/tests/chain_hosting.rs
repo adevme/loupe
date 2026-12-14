@@ -53,6 +53,7 @@ struct OnePerPlugin {
 impl OnePerPlugin {
     fn start(host: &Path) -> Option<Self> {
         let mut hosts = Vec::new();
+
         for (at, mix) in plugins() {
             let Alone { host: sandbox, latency, .. } = on_its_own(host, room(), &order(at)).ok()?;
             hosts.push((sandbox, mix, latency, Dry::empty()));
@@ -63,11 +64,13 @@ impl OnePerPlugin {
     fn run(&mut self, audio: &mut Vec<[f32; 2]>) -> Result<(), String> {
         for (sandbox, mix, latency, dry) in self.hosts.iter_mut() {
             let blending = *mix < 1.0;
+
             if blending {
                 dry.room_for(*latency, audio.len());
                 dry.remember(audio);
             }
             sandbox.run(audio)?;
+
             if blending {
                 dry.blend(audio, *mix);
             }
@@ -81,6 +84,7 @@ type Chained = (Chain, Vec<Link>);
 fn whole_chain(host: &Path) -> Option<Chained> {
     let mut chain = Chain::start(host, room()).ok()?;
     let mut order_of = Vec::new();
+
     for (at, mix) in plugins() {
         let joined = chain.join(&order(at)).ok()?;
         order_of.push(Link { seat: joined.seat, mix });
@@ -97,6 +101,7 @@ fn a_whole_chain_in_one_process_sounds_like_one_process_each() {
     let feed = noise(BLOCK * 8);
     let mut one = Vec::new();
     let mut other = Vec::new();
+
     for lot in feed.chunks(BLOCK) {
         let mut through_many = lot.to_vec();
         apart.run(&mut through_many).expect("the separate hosts ran");
@@ -172,6 +177,7 @@ fn spread<Work: Fn(usize) + Send + Sync>(how_many: usize, work: Work) {
             let work = &work;
             scope.spawn(move || loop {
                 let mine = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
                 if mine >= how_many {
                     return;
                 }
@@ -186,6 +192,7 @@ fn spread<Work: Fn(usize) + Send + Sync>(how_many: usize, work: Work) {
 fn how_much_quicker_a_chain_host_is() {
     let (Some(host), Some(_)) = (host(), calf()) else {
         println!("no loupe-host or no Calf plugins here, so nothing was measured");
+
         return;
     };
     let tracks = asked(HOW_MANY_TRACKS, 50);
@@ -208,6 +215,7 @@ fn how_much_quicker_a_chain_host_is() {
         let Ok(mut held) = apart[which].lock() else { return };
         let Some(one) = held.as_mut() else { return };
         let mut audio = feed.clone();
+
         for _ in 0..blocks {
             if one.run(&mut audio).is_err() {
                 return;
@@ -232,6 +240,7 @@ fn how_much_quicker_a_chain_host_is() {
         let Ok(mut held) = shared[which].lock() else { return };
         let Some((chain, order)) = held.as_mut() else { return };
         let mut audio = feed.clone();
+
         for _ in 0..blocks {
             if chain.run(order, &mut audio, &[]).is_err() {
                 return;

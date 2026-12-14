@@ -297,6 +297,7 @@ mod real {
 
         fn menu(&self) -> Vec<(String, MenuPick)> {
             let mut items = vec![(SAVE_ITEM.to_string(), MenuPick::Save)];
+
             if let Some(name) = self.chosen_name() {
                 items.push((format!("Delete \"{name}\""), MenuPick::Delete));
             }
@@ -344,6 +345,7 @@ mod real {
         let scale = if dots == 0 { 1.0 } else { dots as f32 / 96.0 };
         SCALED.with(|held| held.set(scale));
         let was = LETTERING.with(Cell::get);
+
         if !was.is_null() {
             DeleteObject(was);
         }
@@ -359,6 +361,7 @@ mod real {
 
     unsafe fn lettering() -> Handle {
         let found = LETTERING.with(Cell::get);
+
         if found.is_null() {
             GetStockObject(GUI_FONT)
         } else {
@@ -380,6 +383,7 @@ mod real {
         let (bar, row, gap) = (grown(BAR), grown(ROW), grown(GAP));
         let top = (bar - row) / 2;
         let bottom = top + row;
+
         if naming {
             let button = grown(BUTTON_WIDTH);
             let room_for_cancel = width >= gap * 4 + grown(NAME_LEAST) + button * 2;
@@ -387,10 +391,12 @@ mod real {
             let name_to = (width - buttons).min(gap + grown(NAME_WIDEST)).max(gap + grown(NAME_LEAST));
             let save_at = name_to + gap;
             let mut found = vec![(Spot::Name, [gap, top, name_to, bottom]), (Spot::Save, [save_at, top, save_at + button, bottom])];
+
             if room_for_cancel {
                 let cancel_at = save_at + button + gap;
                 found.push((Spot::Cancel, [cancel_at, top, cancel_at + button, bottom]));
             }
+
             return found;
         }
         let picker_to = (width - gap * 2 - row).min(gap + grown(PICK_WIDEST)).max(gap + grown(PICK_LEAST));
@@ -412,6 +418,7 @@ mod real {
     unsafe fn text_out(dc: Handle, text: &str, rect: [i32; 4], colour: u32, centred: bool) {
         let wide_text = wide(text);
         let mut area = rect;
+
         if !centred {
             area[0] += grown(TEXT_INSET);
             area[2] -= grown(TEXT_INSET);
@@ -441,6 +448,7 @@ mod real {
         let middle = (rect[1] + rect[3]) / 2;
         let right = rect[2] - grown(TEXT_INSET);
         let tick = grown(CHEVRON);
+
         for step in 0..tick {
             MoveToEx(dc, right - tick * 2 + step, middle - tick / 2 + step, std::ptr::null_mut());
             LineTo(dc, right - tick * 2 + step + 1, middle - tick / 2 + step + 1);
@@ -472,20 +480,24 @@ mod real {
                     } else {
                         bar.names.clone()
                     };
+
                     for (at, name) in rows.iter().enumerate() {
                         let row = [1, 1 + at as i32 * grown(ROW_TALL), whole[2] - 1, 1 + (at as i32 + 1) * grown(ROW_TALL)];
+
                         if bar.lit == Some(at) {
                             FillRect(dc, &row, shade.accent_brush);
                         }
                         let colour = if bar.lit == Some(at) { shade.on_accent } else { shade.text };
                         text_out(dc, name, row, colour, false);
                     }
+
                     if rows.is_empty() {
                         text_out(dc, "No presets saved yet", [1, 1, whole[2] - 1, 1 + grown(ROW_TALL)], shade.dim, false);
                     }
                 });
                 SelectObject(dc, was_font);
                 EndPaint(window, &held);
+
                 return 0;
             }
             MOUSE_MOVED => {
@@ -499,13 +511,16 @@ mod real {
                     bar.lit = lit;
                     was != lit
                 });
+
                 if changed {
                     redraw(window);
                 }
+
                 return 0;
             }
             LEFT_DOWN => {
                 LIST_ARMED.with(|kept| kept.set(true));
+
                 return 0;
             }
             LEFT_UP => {
@@ -513,6 +528,7 @@ mod real {
                 let mut inside = [0i32; 4];
                 GetClientRect(window, &mut inside);
                 let within = x >= 0 && y >= 0 && x < inside[2] && y < inside[3];
+
                 if !within && !LIST_ARMED.with(Cell::get) {
                     LIST_ARMED.with(|kept| kept.set(true));
                     return 0;
@@ -521,9 +537,11 @@ mod real {
                 let mut naming = false;
                 let asked = STRIP.with(|kept| {
                     let mut bar = kept.borrow_mut();
+
                     if bar.listing == Some(Listing::Menu) {
                         let items = bar.menu();
                         let (_, pick) = picked.and_then(|at| items.get(at).cloned())?;
+
                         return match pick {
                             MenuPick::Save => {
                                 bar.start_naming();
@@ -537,21 +555,25 @@ mod real {
                     bar.chosen = Some(at);
                     bar.names.get(at).cloned().map(Asked::Load)
                 });
+
                 if let Some(asked) = asked {
                     ASKED.with(|kept| kept.borrow_mut().push(asked));
                 }
                 shut_list();
                 let owner = BAR_WINDOW.with(Cell::get);
+
                 if !owner.is_null() {
                     if naming {
                         SetFocus(owner);
                     }
                     redraw(owner);
                 }
+
                 return 0;
             }
             CAPTURE_LOST => {
                 shut_list();
+
                 return 0;
             }
             _ => {}
@@ -561,6 +583,7 @@ mod real {
 
     unsafe fn shut_list() {
         let window = LIST_WINDOW.with(Cell::get);
+
         if !window.is_null() {
             ReleaseCapture();
             LIST_WINDOW.with(|held| held.set(std::ptr::null_mut()));
@@ -615,6 +638,7 @@ mod real {
             instance,
             std::ptr::null_mut(),
         );
+
         if made.is_null() {
             return;
         }
@@ -637,6 +661,7 @@ mod real {
         let was_font = SelectObject(dc, lettering());
         STRIP.with(|held| {
             let bar = held.borrow();
+
             for (spot, rect) in spots(width, bar.naming) {
                 let hovered = bar.hover == Some(spot) && bar.held.is_none();
                 let pushed = bar.held == Some(spot);
@@ -652,10 +677,12 @@ mod real {
                     Spot::Name => {
                         let edge = if bar.typing { shade.accent_colour } else if hovered { shade.line_colour } else { shade.line_colour };
                         panel_in(dc, rect, shade.field_colour, edge);
+
                         if bar.typed.is_empty() && !bar.typing {
                             text_out(dc, NAME_HINT, rect, shade.dim, false);
                         } else {
                             text_out(dc, &bar.typed, rect, shade.text, false);
+
                             if bar.typing {
                                 let width_of = measured(dc, &bar.typed);
                                 let caret = rect[0] + grown(TEXT_INSET) + width_of;
@@ -724,6 +751,7 @@ mod real {
         match what {
             CLOSE => {
                 ShowWindow(window, 0);
+
                 return 0;
             }
             SIZE => {
@@ -745,6 +773,7 @@ mod real {
                 let dc = BeginPaint(window, &mut held);
                 draw_bar(window, dc);
                 EndPaint(window, &held);
+
                 return 0;
             }
             MOUSE_MOVED => {
@@ -758,16 +787,19 @@ mod real {
                     bar.hover = over;
                     was != over
                 });
+
                 if changed {
                     let mut track = TrackMouse { size: std::mem::size_of::<TrackMouse>() as u32, flags: LEAVE_WANTED, window, hover: 0 };
                     TrackMouseEvent(&mut track);
                     redraw(window);
                 }
+
                 return 0;
             }
             MOUSE_LEFT => {
                 STRIP.with(|held| held.borrow_mut().hover = None);
                 redraw(window);
+
                 return 0;
             }
             LEFT_DOWN => {
@@ -790,6 +822,7 @@ mod real {
                     None => {}
                 }
                 redraw(window);
+
                 return 0;
             }
             LEFT_UP => {
@@ -797,12 +830,14 @@ mod real {
                 GetClientRect(window, &mut whole);
                 let (x, y) = ((second & 0xFFFF) as i16 as i32, ((second >> 16) & 0xFFFF) as i16 as i32);
                 let hit = spot_at(whole[2], x, y);
+
                 if GetCapture() == window {
                     ReleaseCapture();
                 }
                 let asked = STRIP.with(|held| {
                     let mut bar = held.borrow_mut();
                     let was = bar.held.take();
+
                     if was != hit {
                         return None;
                     }
@@ -815,20 +850,24 @@ mod real {
                         _ => None,
                     }
                 });
+
                 if let Some(asked) = asked {
                     ASKED.with(|held| held.borrow_mut().push(asked));
                 }
                 redraw(window);
+
                 return 0;
             }
             CHARACTER => {
                 let typed = char::from_u32(first as u32);
                 let acted = STRIP.with(|held| {
                     let mut bar = held.borrow_mut();
+
                     if bar.naming && typed == Some('\u{1b}') {
                         bar.stop_naming();
                         return true;
                     }
+
                     if !bar.typing {
                         return false;
                     }
@@ -850,10 +889,12 @@ mod real {
                         let bar = held.borrow();
                         bar.typing && !bar.typed.trim().is_empty()
                     });
+
                 if entered {
                     let name = STRIP.with(|held| held.borrow().typed.trim().to_string());
                     ASKED.with(|held| held.borrow_mut().push(Asked::Save(name)));
                 }
+
                 if acted || entered {
                     redraw(window);
                     return 0;
@@ -916,6 +957,7 @@ mod real {
         let on: i32 = 1;
         let chrome = loupe_plugins::chrome::Chrome::from_the_app();
         let order = loupe_plugins::chrome::Chrome::windows_order;
+
         for attribute in [DARK_MODE_BEFORE_2004, DARK_MODE] {
             DwmSetWindowAttribute(window, attribute, &on as *const i32 as *const c_void, 4);
         }
@@ -976,6 +1018,7 @@ mod real {
                     instance,
                     std::ptr::null_mut(),
                 );
+
                 if handle.is_null() {
                     return Err("Loupe could not open a window for the plugin".into());
                 }
@@ -987,6 +1030,7 @@ mod real {
                 SetWindowPos(handle, TOP, 0, 0, fitted[2] - fitted[0], fitted[3] - fitted[1], KEEP_PLACE);
                 wear_dark(handle);
                 let area = CreateWindowExW(0, area_name.as_ptr(), std::ptr::null(), CHILD | VISIBLE | CLIP_CHILDREN, 0, grown(BAR), width, height, handle, std::ptr::null_mut(), instance, std::ptr::null_mut());
+
                 if area.is_null() {
                     DestroyWindow(handle);
                     return Err("Loupe could not open a window for the plugin".into());
@@ -1039,6 +1083,7 @@ mod real {
         pub fn inside(&self) -> (i32, i32) {
             unsafe {
                 let mut rect = [0i32; 4];
+
                 if GetClientRect(self.parts.area, &mut rect) == 0 {
                     return (0, 0);
                 }
@@ -1070,6 +1115,7 @@ mod real {
         pub fn pump(&self) -> Vec<Asked> {
             unsafe {
                 let mut message: Message = std::mem::zeroed();
+
                 while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, REMOVE) != 0 {
                     if let Some(asked) = chord_pressed(message.what, message.first, control_is_down(), shift_is_down()) {
                         ASKED.with(|held| held.borrow_mut().push(asked));
@@ -1157,6 +1203,7 @@ mod chord_tests {
         for what in KEY_MESSAGES {
             assert_eq!(chord_pressed(what, S_KEY, true, false), Some(Asked::SaveTheSong));
         }
+
         for what in CHARACTER_MESSAGES {
             assert_eq!(chord_pressed(what, CONTROL_S_CHARACTER, true, false), Some(Asked::SaveTheSong));
         }
@@ -1167,6 +1214,7 @@ mod chord_tests {
         for what in KEY_MESSAGES {
             assert_eq!(chord_pressed(what, Z_KEY, true, false), Some(Asked::UndoAnEdit));
         }
+
         for what in CHARACTER_MESSAGES {
             assert_eq!(chord_pressed(what, CONTROL_Z_CHARACTER, true, false), Some(Asked::UndoAnEdit));
         }
@@ -1177,6 +1225,7 @@ mod chord_tests {
         for what in KEY_MESSAGES {
             assert_eq!(chord_pressed(what, Z_KEY, true, true), Some(Asked::RedoAnEdit));
         }
+
         for what in CHARACTER_MESSAGES {
             assert_eq!(chord_pressed(what, CONTROL_Z_CHARACTER, true, true), Some(Asked::RedoAnEdit));
         }
@@ -1188,6 +1237,7 @@ mod chord_tests {
             for what in KEY_MESSAGES {
                 assert_eq!(chord_pressed(what, Y_KEY, true, held), Some(Asked::RedoAnEdit));
             }
+
             for what in CHARACTER_MESSAGES {
                 assert_eq!(chord_pressed(what, CONTROL_Y_CHARACTER, true, held), Some(Asked::RedoAnEdit));
             }
@@ -1219,6 +1269,7 @@ mod chord_tests {
         for what in KEY_MESSAGES {
             assert_eq!(chord_pressed(what, S_KEY, true, true), None);
         }
+
         for what in CHARACTER_MESSAGES {
             assert_eq!(chord_pressed(what, CONTROL_S_CHARACTER, true, true), None);
         }

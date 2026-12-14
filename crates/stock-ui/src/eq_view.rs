@@ -144,6 +144,7 @@ impl EqEditor {
                 let Some((which, text)) = self.typing.take() else {
                     return Vec::new();
                 };
+
                 if which != knob {
                     return Vec::new();
                 }
@@ -190,6 +191,7 @@ impl EqEditor {
             let compact = size.height < COMPACT_BELOW;
             let graph = canvas::Canvas::new(Graph { editor: self }).width(Length::Fill).height(Length::Fill);
             let mut screen = iced::widget::Stack::new().push(graph).width(Length::Fill).height(Length::Fill);
+
             if let Some(band) = self.selected.filter(|band| self.in_use(*band)) {
                 let (panel, width) = self.band_panel(band, compact);
                 let graph_width = (size.width - 24.0).max(1.0);
@@ -262,6 +264,7 @@ impl EqEditor {
             .into()
         };
         let mut lists = column![row![dot, text(format!("BAND {}", band + 1)).size(10.5).font(SEMIBOLD).color(look.text)].spacing(8).align_y(Alignment::Center), choose(Knob::Shape, &SHAPES)].spacing(7);
+
         if shape.has_slope() {
             lists = lists.push(choose(Knob::Slope, &SLOPES));
         }
@@ -297,6 +300,7 @@ impl EqEditor {
         };
         let mut width = FIELD_LIST_WIDTH + 28.0;
         let mut typed_knobs = vec![typed(Knob::Freq, "Freq", hertz(self.get(band, Knob::Freq)))];
+
         if shape.has_gain() {
             typed_knobs.push(typed(Knob::Gain, "Gain", format!("{:+.1} dB", self.get(band, Knob::Gain))));
         }
@@ -305,6 +309,7 @@ impl EqEditor {
         let knobs = row(typed_knobs.into_iter().map(|(element, _)| element)).spacing(4).align_y(Alignment::End);
         let dynamic_on = self.dynamic(band);
         let mut more = row![].spacing(4).align_y(Alignment::End);
+
         if dynamic_on {
             for part in [p.named(dynamic_knob(band, Dynamic::Threshold), "Threshold"), p.named(dynamic_knob(band, Dynamic::Range), "Range"), p.named(ATTACK_KNOB, "Attack"), p.named(RELEASE_KNOB, "Release")] {
                 width += part.width + 4.0;
@@ -314,10 +319,12 @@ impl EqEditor {
         }
         let mut keys = column![].spacing(8).align_x(Alignment::Center);
         let mut keys_width: f32 = 0.0;
+
         if shape.has_gain() {
             let toggle = toggle(look, "Dynamic", dynamic_on, EqMessage::Set(vec![(dynamic_knob(band, Dynamic::On), if dynamic_on { 0.0 } else { 1.0 })]));
             keys_width = keys_width.max(toggle.width);
             keys = keys.push(toggle.element);
+
             if dynamic_on {
                 keys = keys.push(text(format!("now {:+.1} dB", self.moved_db(band))).size(11).font(MEDIUM).color(look.text_dim).wrapping(Wrapping::None));
             }
@@ -327,6 +334,7 @@ impl EqEditor {
         keys = keys.push(remove.element);
         width += keys_width + 24.0 + 32.0;
         let mut body = row![lists, panel_rule(look), knobs].spacing(12).align_y(Alignment::Center);
+
         if dynamic_on {
             body = body.push(panel_rule(look)).push(more);
         }
@@ -435,6 +443,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
         use canvas::event::Status::{Captured, Ignored};
         let size = bounds.size();
         let editor = self.editor;
+
         if size.width < 2.0 || size.height < EDGE_PAD * 3.0 {
             return (Ignored, None);
         }
@@ -447,6 +456,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
                 let Some(p) = cursor.position_in(bounds) else {
                     return (Ignored, None);
                 };
+
                 if let Some(band) = self.node_at(size, p) {
                     grip.drag = Some(Drag {
                         band,
@@ -455,10 +465,12 @@ impl canvas::Program<EqMessage> for Graph<'_> {
                         gain: editor.get(band, Knob::Gain),
                         q: editor.get(band, Knob::Q),
                     });
+
                     return (Captured, Some(EqMessage::Select(Some(band))));
                 }
                 let twice = grip.last_click.is_some_and(|(at, from)| at.elapsed() < DOUBLE_CLICK && from.distance(p) < 6.0);
                 grip.last_click = Some((Instant::now(), p));
+
                 if !twice {
                     return (Captured, Some(EqMessage::Select(None)));
                 }
@@ -506,6 +518,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
                 let band = drag.band;
                 let hz = drag.hz * (HIGHEST_HZ / LOWEST_HZ).powf(dx / size.width);
                 let mut changes = vec![(knob(band, Knob::Freq), hz.clamp(LOWEST_HZ, HIGHEST_HZ))];
+
                 if editor.shape(band).has_gain() {
                     let per_px = self.range_db() / (size.height / 2.0 - EDGE_PAD);
                     let gain = ((drag.gain - dy * per_px) * 10.0).round() / 10.0;
@@ -541,6 +554,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
         let editor = self.editor;
         let look = editor.look;
         let size = bounds.size();
+
         if size.width < 2.0 || size.height < EDGE_PAD * 3.0 {
             return vec![Frame::new(renderer, size).into_geometry()];
         }
@@ -550,6 +564,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
             let x = self.x_of(size.width, hz).round();
             frame.fill_rectangle(Point::new(x, 0.0), Size::new(1.0, size.height), look.grid);
         }
+
         for (hz, label) in MAJOR_HZ {
             let x = self.x_of(size.width, hz).round();
             frame.fill_rectangle(Point::new(x, 0.0), Size::new(1.0, size.height), look.grid_strong);
@@ -562,10 +577,12 @@ impl canvas::Program<EqMessage> for Graph<'_> {
             _ => 6.0,
         };
         let mut db = -range;
+
         while db <= range + 0.01 {
             let y = self.y_of(size.height, db).round();
             let colour = if db == 0.0 { fade(look.text, 0.16) } else { look.grid };
             frame.fill_rectangle(Point::new(0.0, y), Size::new(size.width, 1.0), colour);
+
             if db.abs() < range + 0.01 {
                 let label = if db == 0.0 { "0".to_string() } else { format!("{db:+.0}") };
                 axis_text(&mut frame, &label, Point::new(size.width - 8.0, y), &look, (1.0, 0.5));
@@ -577,6 +594,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
             for (spectrum, colour, line) in [(&editor.before, look.spectrum_before, None), (&editor.after, look.spectrum, Some(fade(look.spectrum, 0.55)))] {
                 let mut points = Vec::with_capacity((size.width / COLUMN_PX) as usize + 2);
                 let mut x = 0.0;
+
                 while x <= size.width {
                     let from = self.hz_at(size.width, x);
                     let to = self.hz_at(size.width, x + COLUMN_PX);
@@ -587,6 +605,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
                 }
                 let shape = Path::new(|b| {
                     b.move_to(Point::new(0.0, size.height));
+
                     for point in &points {
                         b.line_to(*point);
                     }
@@ -596,6 +615,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
                 let top = points.iter().map(|p| p.y).fold(size.height, f32::min);
                 let fill = canvas::gradient::Linear::new(Point::new(0.0, top), Point::new(0.0, size.height)).add_stop(0.0, colour).add_stop(1.0, fade(colour, colour.a * 0.25));
                 frame.fill(&shape, fill);
+
                 if let Some(line) = line {
                     frame.stroke(&polyline(&points), Stroke::default().with_color(line).with_width(1.0));
                 }
@@ -607,6 +627,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
         let curve_of = |designs: &[([loupe_stock::Coefficients; 8], usize)], output: f32| {
             let mut points = Vec::with_capacity(size.width as usize + 2);
             let mut x = 0.0;
+
             while x <= size.width + 1.0 {
                 let db = self.total_db(designs, self.hz_at(size.width, x)) - editor.values[OUTPUT_KNOB] + output;
                 let y = self.y_of(size.height, db);
@@ -620,6 +641,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
         let area_to_zero = |points: &[Point]| {
             Path::new(|b| {
                 b.move_to(Point::new(0.0, zero));
+
                 for point in points {
                     b.line_to(*point);
                 }
@@ -627,6 +649,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
                 b.close();
             })
         };
+
         for (slot, band) in audible.iter().enumerate() {
             let points = curve_of(std::slice::from_ref(&designs[slot]), 0.0);
             let colour = look.band(*band);
@@ -641,11 +664,13 @@ impl canvas::Program<EqMessage> for Graph<'_> {
         frame.stroke(&line, Stroke::default().with_color(look.curve).with_width(2.0));
 
         let hovered = grip.hover.and_then(|p| self.node_at(size, p));
+
         for band in (0..BANDS).filter(|band| editor.in_use(*band)) {
             let at = self.node(size, band);
             let colour = look.band(band);
             let lit = hovered == Some(band) || grip.drag.as_ref().is_some_and(|drag| drag.band == band);
             let radius = if lit { NODE_RADIUS + 1.5 } else { NODE_RADIUS };
+
             if editor.dynamic(band) {
                 let gain = editor.get(band, Knob::Gain);
                 let reach = self.range_db();
@@ -656,6 +681,7 @@ impl canvas::Program<EqMessage> for Graph<'_> {
                 frame.stroke(&Path::circle(Point::new(at.x, y_at(gain + editor.moved_db(band))), NODE_RADIUS - 2.0), Stroke::default().with_color(colour).with_width(1.5));
             }
             let selected = editor.selected == Some(band);
+
             if selected || lit {
                 frame.fill(&Path::circle(at, radius + 7.0), fade(colour, 0.14));
             }
@@ -665,19 +691,23 @@ impl canvas::Program<EqMessage> for Graph<'_> {
             let bottom = Point::new(at.x, at.y + radius);
             frame.fill(&Path::circle(at, radius), canvas::gradient::Linear::new(top, bottom).add_stop(0.0, crate::look::lift(body, 0.12)).add_stop(1.0, body));
             frame.stroke(&Path::circle(at, radius - 0.5), Stroke::default().with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.35)).with_width(1.0));
+
             if selected {
                 frame.stroke(&Path::circle(at, radius + 3.0), Stroke::default().with_color(look.text).with_width(1.5));
             }
             let place = editor.get(band, Knob::Place) as usize;
+
             if place > 0 {
                 put_text_in(&mut frame, ["", "L", "R", "M", "S"][place.min(4)], at, 9.5, Color::from_rgb(0.08, 0.08, 0.09), (0.5, 0.5), SEMIBOLD);
             }
         }
 
         let told = grip.drag.as_ref().map(|drag| drag.band).or(hovered);
+
         if let Some(band) = told {
             let at = self.node(size, band);
             let mut label = hertz(editor.get(band, Knob::Freq));
+
             if editor.shape(band).has_gain() {
                 label.push_str(&format!("   {:+.1} dB", editor.get(band, Knob::Gain)));
             }

@@ -108,6 +108,7 @@ fn links_text(links: &[Link]) -> String {
 
 fn links_from(text: &str) -> Option<Vec<Link>> {
     let mut links = Vec::new();
+
     for entry in text.split('\x1f').filter(|entry| !entry.is_empty()) {
         let mut bits = entry.split('\x1e');
         links.push(Link { seat: bits.next()?.parse().ok()?, mix: bits.next()?.parse().ok()? });
@@ -273,6 +274,7 @@ impl Reply {
             "readings" => {
                 let rest = parts.next().unwrap_or("");
                 let mut found = Vec::new();
+
                 for entry in rest.split('\x1f').filter(|entry| !entry.is_empty()) {
                     let mut bits = entry.split('\x1e');
                     found.push(Reading { name: bits.next()?.to_string(), value: bits.next()?.parse().ok()?, text: bits.next().unwrap_or("").to_string() });
@@ -307,6 +309,7 @@ pub enum Came {
 pub fn read_block_or_line(from: &mut BufReader<impl Read>, audio: &mut Vec<[f32; 2]>) -> std::io::Result<Came> {
     let mut mark = [0u8; 1];
     from.read_exact(&mut mark)?;
+
     if mark[0] == b'B' {
         read_frames(from, audio)?;
         return Ok(Came::Block);
@@ -332,6 +335,7 @@ pub fn write_block(out: &mut impl Write, audio: &[[f32; 2]]) -> std::io::Result<
     out.write_all(b"B")?;
     out.write_all(&frames.to_le_bytes())?;
     let mut bytes = [0u8; FRAMES_A_TRIP * BYTES_A_FRAME];
+
     for lot in audio.chunks(FRAMES_A_TRIP) {
         for (frame, room) in lot.iter().zip(bytes.chunks_exact_mut(BYTES_A_FRAME)) {
             room[..4].copy_from_slice(&frame[0].to_le_bytes());
@@ -345,6 +349,7 @@ pub fn write_block(out: &mut impl Write, audio: &[[f32; 2]]) -> std::io::Result<
 pub fn read_block(from: &mut impl Read, audio: &mut Vec<[f32; 2]>) -> std::io::Result<()> {
     let mut mark = [0u8; 1];
     from.read_exact(&mut mark)?;
+
     if mark[0] != b'B' {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "that was not a block of audio"));
     }
@@ -359,9 +364,11 @@ fn read_frames(from: &mut impl Read, audio: &mut Vec<[f32; 2]>) -> std::io::Resu
     audio.reserve(frames);
     let mut bytes = [0u8; FRAMES_A_TRIP * BYTES_A_FRAME];
     let mut left = frames;
+
     while left > 0 {
         let lot = left.min(FRAMES_A_TRIP);
         from.read_exact(&mut bytes[..lot * BYTES_A_FRAME])?;
+
         for pair in bytes[..lot * BYTES_A_FRAME].chunks_exact(BYTES_A_FRAME) {
             let one = f32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]);
             let two = f32::from_le_bytes([pair[4], pair[5], pair[6], pair[7]]);
@@ -374,6 +381,7 @@ fn read_frames(from: &mut impl Read, audio: &mut Vec<[f32; 2]>) -> std::io::Resu
 
 pub fn hex_of(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
+
     for byte in bytes {
         out.push(char::from_digit((byte >> 4) as u32, 16).unwrap_or('0'));
         out.push(char::from_digit((byte & 15) as u32, 16).unwrap_or('0'));
@@ -387,6 +395,7 @@ pub fn bytes_of(text: &str) -> Option<Vec<u8>> {
     }
     let raw = text.as_bytes();
     let mut out = Vec::with_capacity(text.len() / 2);
+
     for pair in raw.chunks(2) {
         let two = std::str::from_utf8(pair).ok()?;
         out.push(u8::from_str_radix(two, 16).ok()?);
@@ -432,6 +441,7 @@ mod tests {
             Ask::Timing(Song { at: 96_000, tempo: 142.5, beats: 6, beat_unit: 8, playing: true, recording: true }),
             Ask::Quit,
         ];
+
         for ask in asks {
             let mut written = Vec::new();
             ask.write(&mut written).unwrap();
@@ -517,6 +527,7 @@ mod tests {
             Reply::NoWindow("this plugin has no window".into()),
             Reply::Trouble("it broke".into()),
         ];
+
         for reply in replies {
             let mut written = Vec::new();
             reply.write(&mut written).unwrap();

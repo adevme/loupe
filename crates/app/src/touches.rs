@@ -17,9 +17,11 @@ pub struct Touches {
 impl Touches {
     pub fn noticed(&mut self, found: &[Touched]) {
         self.quiet = found.is_empty();
+
         if self.quiet {
             return;
         }
+
         for spot in found {
             if !self.spots.contains(spot) {
                 self.spots.push(*spot);
@@ -82,9 +84,11 @@ pub fn racks_must_stay(engine: &Engine) -> bool {
 
 pub fn edits(racks: &mut dyn Chains, project: &Project, spots: &[Touched]) -> Vec<Command> {
     let mut changes = Vec::new();
+
     for which in spots {
         let Some(already) = state_in(project, *which) else { continue };
         let Some(state) = racks.state_of(*which) else { continue };
+
         if state.is_empty() || &state == already {
             continue;
         }
@@ -102,10 +106,12 @@ impl App {
         let found = racks.plugins_touched();
         self.racks.keep(racks);
         self.hand_racks_over();
+
         if !found.is_empty() {
             self.dirty = true;
         }
         self.touches.noticed(&found);
+
         if self.touches.due() {
             self.keep_plugin_edits();
         }
@@ -119,6 +125,7 @@ impl App {
         let found = racks.plugins_touched();
         self.racks.keep(racks);
         self.hand_racks_over();
+
         if !found.is_empty() {
             self.dirty = true;
         }
@@ -129,6 +136,7 @@ impl App {
             return;
         }
         let spots = self.touches.take();
+
         if spots.is_empty() {
             return;
         }
@@ -136,6 +144,7 @@ impl App {
         let changes = edits(racks.as_mut(), &self.project, &spots);
         self.racks.keep(racks);
         self.hand_racks_over();
+
         if changes.is_empty() {
             return;
         }
@@ -161,6 +170,7 @@ impl App {
         let changes = edits(racks.as_mut(), &self.project, &spots);
         self.racks.keep(racks);
         self.hand_racks_over();
+
         if !found.is_empty() {
             self.dirty = true;
         }
@@ -242,6 +252,7 @@ mod tests {
     fn a_whole_sweep_is_kept_as_one_step() {
         let mut touches = Touches::default();
         let spot = Touched::Track(TrackId(1), 0);
+
         for _ in 0..50 {
             touches.noticed(&[spot]);
             assert!(!touches.due());
@@ -398,6 +409,7 @@ mod running_tests {
         racks.host = fake.host();
         racks.follow(&app.project);
         let gave_up = Instant::now();
+
         while racks.still_opening() {
             assert!(gave_up.elapsed() < Duration::from_secs(60), "the fake plugin never started");
             racks.follow(&app.project);
@@ -453,6 +465,7 @@ mod running_tests {
     fn a_whole_sweep_of_the_knob_becomes_one_undo_step() {
         let fake = a_plugin_with_a_knob("one-sweep", &[0x01]);
         let (mut app, track) = a_song_with_that_plugin(&fake);
+
         for step in 1..=30u8 {
             fake.turned_to(&[step]);
             app.look_for_touches();

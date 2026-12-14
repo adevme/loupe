@@ -12,6 +12,7 @@ const BLOCK: usize = 16_384;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+
     if args.len() < 3 {
         eprintln!("songrender <project.lp> <out.wav>");
         std::process::exit(2);
@@ -32,6 +33,7 @@ fn main() {
     let mut chains = racks::Racks::new(rate, BLOCK, racks::Peeks::default(), Default::default(), Default::default()).away_from_the_audio_thread();
     chains.follow(&project);
     let waited = std::time::Instant::now();
+
     while chains.still_opening() && waited.elapsed() < std::time::Duration::from_secs(180) {
         chains.nudge();
         std::thread::sleep(std::time::Duration::from_millis(50));

@@ -44,6 +44,7 @@ impl Host {
     fn finish(mut self) -> String {
         let _ = Ask::Quit.write(&mut self.input);
         let mut said = String::new();
+
         if let Some(mut errors) = self.child.stderr.take() {
             let _ = errors.read_to_string(&mut said);
         }
@@ -58,6 +59,7 @@ fn plugin() -> PathBuf {
 
 fn sample_at(frame: usize, side: usize, seed: usize) -> i16 {
     let value = ((frame * 7 + seed * 1000) % 2000) as i16 - 1000;
+
     if side == 0 { value * 8 } else { -value * 8 }
 }
 
@@ -76,6 +78,7 @@ fn write_wav(path: &Path, frames: usize, seed: usize) {
     bytes.extend_from_slice(&16u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&data.to_le_bytes());
+
     for frame in 0..frames {
         for side in 0..2 {
             bytes.extend_from_slice(&sample_at(frame, side, seed).to_le_bytes());
@@ -173,6 +176,7 @@ fn a_clip_rack_opens_the_ara_test_plugin_on_its_clip_and_follows_it() {
     let wanted = Wanted { path: plugin(), index: 0, name: "ARATestPlugIn".into(), bypassed: false, state: Vec::new(), record: false, mix: 1.0 };
     assert!(rack.reconcile(&[wanted]).is_empty());
     let began = std::time::Instant::now();
+
     while !rack.ready() {
         assert!(began.elapsed() < std::time::Duration::from_secs(20), "the plugin never opened");
         std::thread::sleep(std::time::Duration::from_millis(10));

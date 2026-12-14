@@ -114,6 +114,7 @@ impl Chain {
 
     fn sit(&mut self, seat: usize, order: &Joining) -> Result<Joined, String> {
         self.address(seat)?;
+
         if let Some(region) = order.region.as_ref() {
             match self.host.ask(Ask::Region(region.clone()))? {
                 Reply::Fine => {}
@@ -134,6 +135,7 @@ impl Chain {
         };
         self.seated.resize(self.seated.len().max(seat + 1), None);
         self.seated[seat] = Some(order.name.clone());
+
         if !order.state.is_empty() {
             match self.host.ask(Ask::Restore(order.state.clone()))? {
                 Reply::Fine => {}
@@ -159,6 +161,7 @@ impl Chain {
 
     pub fn leave(&mut self, seat: usize) -> Result<Vec<u8>, String> {
         let kept = self.save(seat);
+
         if let Some(room) = self.seated.get_mut(seat) {
             *room = None;
         }

@@ -38,10 +38,12 @@ impl IBStreamTrait for Bytes {
         let mut inner = self.inner.borrow_mut();
         let left = inner.held.len().saturating_sub(inner.at);
         let take = left.min(bytes as usize);
+
         if take > 0 {
             std::ptr::copy_nonoverlapping(inner.held[inner.at..].as_ptr(), buffer as *mut u8, take);
             inner.at += take;
         }
+
         if !read.is_null() {
             *read = take as int32;
         }
@@ -55,12 +57,14 @@ impl IBStreamTrait for Bytes {
         let mut inner = self.inner.borrow_mut();
         let count = bytes as usize;
         let end = inner.at + count;
+
         if inner.held.len() < end {
             inner.held.resize(end, 0);
         }
         let at = inner.at;
         std::ptr::copy_nonoverlapping(buffer as *const u8, inner.held[at..].as_mut_ptr(), count);
         inner.at = end;
+
         if !written.is_null() {
             *written = count as int32;
         }
@@ -79,10 +83,12 @@ impl IBStreamTrait for Bytes {
             return kInvalidArgument;
         };
         let want = from + pos;
+
         if want < 0 {
             return kInvalidArgument;
         }
         inner.at = want as usize;
+
         if !result.is_null() {
             *result = inner.at as int64;
         }

@@ -31,6 +31,7 @@ impl App {
         let Some(folder) = theme::folder() else {
             return;
         };
+
         if let Err(why) = crate::files::show_in_folder(&folder.join(theme::REFERENCE_FILE)) {
             self.problem = Some(format!("Could not open the folder: {why}"));
         }

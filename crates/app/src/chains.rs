@@ -56,12 +56,14 @@ impl App {
 
     pub(crate) fn save_chain(&mut self, spot: Spot) {
         let name = crate::files::file_safe(self.chain_names.get(&spot).map_or("", String::as_str));
+
         if name.is_empty() {
             self.notice = Some("Give the chain a name first.".into());
             return;
         }
         self.gather_fx_state();
         let chain = self.chain_here(spot).unwrap_or_default();
+
         if chain.is_empty() {
             self.notice = Some("There are no plugins here to save.".into());
             return;
@@ -84,6 +86,7 @@ impl App {
             Ok(chain) => chain,
             Err(why) => {
                 self.problem = Some(format!("Could not open the chain: {}: {why}", file.display()));
+
                 return;
             }
         };
@@ -100,6 +103,7 @@ impl App {
             }
             Ok(Outcome::Done)
         });
+
         if self.picking_for() == Some(spot) {
             self.overlay = match spot {
                 Spot::Clip(clip) => Overlay::Clip(clip),
@@ -112,6 +116,7 @@ impl App {
         self.chain_here(spot)?;
         let palette = self.palette;
         let mut saved = row![].spacing(6);
+
         for (name, file) in &self.chains {
             saved = saved.push(
                 button(text(name.clone()).size(12.5))
@@ -156,6 +161,7 @@ mod tests {
     fn only_chain_files_are_listed_in_name_order() {
         let folder = std::env::temp_dir().join(format!("loupe-chains-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
+
         for file in ["vocal.chain", "Drum bus.chain", "notes.txt"] {
             fs::write(folder.join(file), "loupe chain 1\n").unwrap();
         }

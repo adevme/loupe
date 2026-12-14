@@ -36,12 +36,14 @@ pub fn pack(settings: &[u8], archive_id: &str, archive: &[u8]) -> Vec<u8> {
 pub fn unpack(state: &[u8]) -> Option<Unpacked<'_>> {
     let rest = state.strip_prefix(MARK)?;
     let (packing, rest) = rest.split_first_chunk::<4>()?;
+
     if u32::from_le_bytes(*packing) != PACKING {
         return None;
     }
     let (settings, rest) = take_counted(rest)?;
     let (archive_id, rest) = take_counted(rest)?;
     let (archive, rest) = take_counted(rest)?;
+
     if !rest.is_empty() {
         return None;
     }
@@ -51,6 +53,7 @@ pub fn unpack(state: &[u8]) -> Option<Unpacked<'_>> {
 fn take_counted(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let (count, rest) = bytes.split_first_chunk::<8>()?;
     let count = usize::try_from(u64::from_le_bytes(*count)).ok()?;
+
     if count > rest.len() {
         return None;
     }
@@ -147,15 +150,19 @@ unsafe extern "C" fn read_audio_samples(_controller: Ref, reader: Ref, position:
     }
     let reader = &mut *(reader as *mut Reader);
     let count = count as usize;
+
     for channel in 0..reader.samples.channels.len() {
         let target = *buffers.add(channel);
+
         if target.is_null() {
             return FALSE;
         }
+
         if reader.wide {
             reader.scratch.resize(count, 0.0);
             reader.samples.copy_into(channel, position, &mut reader.scratch);
             let out = std::slice::from_raw_parts_mut(target as *mut f64, count);
+
             for (into, from) in out.iter_mut().zip(&reader.scratch) {
                 *into = *from as f64;
             }
@@ -198,9 +205,11 @@ unsafe extern "C" fn write_bytes_to_archive(_controller: Ref, writer: Ref, posit
     }
     let out = &mut *(writer as *mut Vec<u8>);
     let Some(end) = position.checked_add(length) else { return FALSE };
+
     if out.len() < end {
         out.resize(end, 0);
     }
+
     if length > 0 {
         std::ptr::copy_nonoverlapping(buffer, out[position..end].as_mut_ptr(), length);
     }
@@ -401,10 +410,12 @@ impl Document {
             Some(create) => create(&*host, &properties),
             None => std::ptr::null(),
         };
+
         if made.is_null() || (*made).document_controller_interface.is_null() {
             if let Some(stop) = (*factory).uninitialize_ara {
                 stop();
             }
+
             return Err("the ARA plugin would not make a document".into());
         }
         let can_stretch = (*factory).supported_playback_transformation_flags & TIMESTRETCH != 0;
@@ -433,6 +444,7 @@ impl Document {
         let calls = &*self.calls;
         let track = CString::new("Loupe").unwrap_or_default();
         self.begin();
+
         if let Some(create) = calls.create_musical_context {
             let properties = MusicalContextProperties {
                 struct_size: size_of::<MusicalContextProperties>(),
@@ -442,6 +454,7 @@ impl Document {
             };
             self.context = create(self.controller, &*self.shelf as *const Shelf as Ref, &properties);
         }
+
         if let Some(create) = calls.create_region_sequence {
             let properties = RegionSequenceProperties {
                 struct_size: size_of::<RegionSequenceProperties>(),
@@ -454,6 +467,7 @@ impl Document {
         }
         let made = self.make_source();
         self.end();
+
         if self.context.is_null() || self.sequence.is_null() {
             return Err("the ARA plugin would not make a place for the clip".into());
         }
@@ -476,9 +490,11 @@ impl Document {
             channel_arrangement: std::ptr::null(),
         };
         let source_host = &*self.source_host as *const Arc<Samples> as Ref;
+
         if let Some(create) = calls.create_audio_source {
             self.source = create(self.controller, source_host, &source_properties);
         }
+
         if self.source.is_null() {
             return Err("the ARA plugin would not take the clip's audio".into());
         }
@@ -487,16 +503,20 @@ impl Document {
             name: name.as_ptr(),
             persistent_id: MODIFICATION_ID.as_ptr(),
         };
+
         if let Some(create) = calls.create_audio_modification {
             self.modification = create(self.controller, self.source, source_host, &modification_properties);
         }
+
         if self.modification.is_null() {
             return Err("the ARA plugin would not make an edit of the clip".into());
         }
         let properties = self.region_properties(&name);
+
         if let Some(create) = calls.create_playback_region {
             self.region = create(self.controller, self.modification, source_host, &properties);
         }
+
         if self.region.is_null() {
             return Err("the ARA plugin would not place the clip".into());
         }
@@ -526,6 +546,7 @@ impl Document {
     pub fn archive_id(&self) -> String {
         unsafe {
             let id = (*self.factory).document_archive_id;
+
             if id.is_null() {
                 return String::new();
             }
@@ -540,6 +561,7 @@ impl Document {
         unsafe {
             let count = (*self.factory).compatible_document_archive_ids_count;
             let ids = (*self.factory).compatible_document_archive_ids;
+
             if ids.is_null() {
                 return false;
             }
@@ -573,12 +595,14 @@ impl Document {
         }
         let extension = &*self.extension;
         let playback = extension.playback_renderer_interface;
+
         if !playback.is_null() {
             if let Some(add) = (*playback).add_playback_region {
                 add(extension.playback_renderer, self.region);
             }
         }
         let editor = extension.editor_renderer_interface;
+
         if !editor.is_null() {
             if let Some(add) = (*editor).add_playback_region {
                 add(extension.editor_renderer, self.region);
@@ -592,12 +616,14 @@ impl Document {
         }
         let extension = &*self.extension;
         let playback = extension.playback_renderer_interface;
+
         if !playback.is_null() {
             if let Some(remove) = (*playback).remove_playback_region {
                 remove(extension.playback_renderer, self.region);
             }
         }
         let editor = extension.editor_renderer_interface;
+
         if !editor.is_null() {
             if let Some(remove) = (*editor).remove_playback_region {
                 remove(extension.editor_renderer, self.region);
@@ -625,11 +651,13 @@ impl Document {
         let properties = self.region_properties(&name);
         unsafe {
             self.begin();
+
             if tempo_changed && !self.context.is_null() {
                 if let Some(update) = (*self.calls).update_musical_context_content {
                     update(self.controller, self.context, std::ptr::null(), 0);
                 }
             }
+
             if let Some(update) = (*self.calls).update_playback_region_properties {
                 update(self.controller, self.region, &properties);
             }
@@ -667,18 +695,21 @@ impl Document {
 
     unsafe fn destroy_source(&mut self) {
         let calls = &*self.calls;
+
         if !self.region.is_null() {
             if let Some(destroy) = calls.destroy_playback_region {
                 destroy(self.controller, self.region);
             }
             self.region = std::ptr::null_mut();
         }
+
         if !self.modification.is_null() {
             if let Some(destroy) = calls.destroy_audio_modification {
                 destroy(self.controller, self.modification);
             }
             self.modification = std::ptr::null_mut();
         }
+
         if !self.source.is_null() {
             if let Some(destroy) = calls.destroy_audio_source {
                 destroy(self.controller, self.source);
@@ -691,6 +722,7 @@ impl Document {
         let mut written: Vec<u8> = Vec::new();
         unsafe {
             let store = (*self.calls).store_objects_to_archive.ok_or("the ARA plugin cannot save its edits")?;
+
             if store(self.controller, &mut written as *mut Vec<u8> as Ref, std::ptr::null()) == FALSE {
                 return Err("the ARA plugin would not save its edits".into());
             }
@@ -702,6 +734,7 @@ impl Document {
         if archive.is_empty() {
             return Ok(());
         }
+
         if !self.reads_archive(id) {
             return Err(format!("these edits were saved by a version of the plugin this one cannot read ({id})"));
         }
@@ -711,6 +744,7 @@ impl Document {
             self.begin();
             let done = restore(self.controller, &reading as *const Reading as Ref, std::ptr::null());
             self.end();
+
             if done == FALSE {
                 return Err("the ARA plugin could not read back all of its edits".into());
             }
@@ -733,6 +767,7 @@ impl Document {
         unsafe {
             let extension = &*self.extension;
             let view = extension.editor_view_interface;
+
             if view.is_null() {
                 return;
             }
@@ -770,20 +805,24 @@ impl Drop for Document {
             self.begin();
             self.destroy_source();
             let calls = &*self.calls;
+
             if !self.sequence.is_null() {
                 if let Some(destroy) = calls.destroy_region_sequence {
                     destroy(self.controller, self.sequence);
                 }
             }
+
             if !self.context.is_null() {
                 if let Some(destroy) = calls.destroy_musical_context {
                     destroy(self.controller, self.context);
                 }
             }
             self.end();
+
             if let Some(destroy) = calls.destroy_document_controller {
                 destroy(self.controller);
             }
+
             if let Some(stop) = (*self.factory).uninitialize_ara {
                 stop();
             }
@@ -795,6 +834,7 @@ unsafe fn check(factory: *const Factory) -> Result<(), String> {
     if factory.is_null() {
         return Err("the plugin says it is ARA but gave no ARA factory".into());
     }
+
     if (*factory).highest_supported_api_generation < GENERATION_2_0_FINAL {
         return Err("this plugin only speaks ARA 1, and Loupe needs ARA 2".into());
     }

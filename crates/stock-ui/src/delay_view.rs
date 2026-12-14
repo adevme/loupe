@@ -55,14 +55,17 @@ impl DelayEditor {
         shell(look, "Delay", "Tape and digital echo", move || canvas::Canvas::new(Echoes { editor: self }).width(Length::Fill).height(Length::Fill).into(), move |compact| {
             let p = Panel::new(look, compact, params, values, change);
             let mut time: Vec<Part<'_, Change>> = vec![stack(vec![toggle(look, "Sync", synced, flip(SYNC)), toggle(look, "Link L and R", linked, flip(LINK))])];
+
             if synced {
                 let mut notes = vec![choice(look, params[NOTE_LEFT], values[NOTE_LEFT], |value| Change(NOTE_LEFT, value))];
+
                 if !linked {
                     notes.push(choice(look, params[NOTE_RIGHT], values[NOTE_RIGHT], |value| Change(NOTE_RIGHT, value)));
                 }
                 time.push(stack(notes));
             } else {
                 time.push(p.hero(TIME_LEFT));
+
                 if !linked {
                     time.push(p.hero(TIME_RIGHT));
                 }
@@ -88,6 +91,7 @@ impl canvas::Program<Change> for Echoes<'_> {
         let editor = self.editor;
         let look = editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -102,10 +106,12 @@ impl canvas::Program<Change> for Echoes<'_> {
         let beat = 60.0 / editor.bpm;
         let mut at = 0.0;
         let mut count = 0;
+
         while at <= span {
             let strong = count % 4 == 0;
             let x = x_of(at).round();
             frame.fill_rectangle(Point::new(x, INSET + 26.0), Size::new(1.0, size.height - INSET * 2.0 - 44.0), if strong { look.grid_strong } else { look.grid });
+
             if strong {
                 axis_text(&mut frame, &format!("{}", count / 4 + 1), Point::new(x + 4.0, size.height - INSET - 4.0), &look, (0.0, 1.0));
             }
@@ -130,6 +136,7 @@ impl canvas::Program<Change> for Echoes<'_> {
         let dry = Path::rounded_rectangle(Point::new(x_of(0.0) - 3.0, middle - reach), Size::new(6.0, reach * 2.0), 3.0.into());
         frame.fill(&dry, fade(look.text, 0.55));
         let mut levels = [1.0f32, 1.0 - cross];
+
         for echo in 1..=ECHOES {
             let n = echo as f32;
             bar(&mut frame, left * n, levels[0], true, look.accent);
@@ -141,6 +148,7 @@ impl canvas::Program<Change> for Echoes<'_> {
         }
         let tags = [(format!("{:.0} ms", left * 1000.0), look.accent), (format!("{:.0} ms", right * 1000.0), look.neutral()), (format!("{:.0} BPM", editor.bpm), look.text_dim)];
         let mut x = size.width - INSET - 6.0;
+
         for (label, colour) in tags.iter().rev() {
             put_text_in(&mut frame, label, Point::new(x, INSET + 8.0), 11.0, *colour, (1.0, 0.0), MEDIUM);
             x -= label.chars().count() as f32 * 7.0 + 18.0;

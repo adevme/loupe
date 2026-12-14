@@ -18,6 +18,7 @@ impl App {
     pub(crate) fn forget_gone_clips(&mut self) {
         let still_here: Vec<ClipId> =
             self.selection.iter().copied().filter(|clip| self.project.clip(*clip).is_some()).collect();
+
         if still_here.len() != self.selection.len() {
             self.choose(still_here);
         }
@@ -40,6 +41,7 @@ impl App {
         };
         let Some(to) = next else {
             self.notice = Some("No track that way.".into());
+
             return;
         };
         let Some(target) = self.project.tracks.get(to).map(|found| found.id) else {
@@ -69,12 +71,15 @@ impl App {
         let shortest = crate::timeline::SHORTEST_CLIP;
         let from_left = start != was.start;
         let mut trims = Vec::new();
+
         for id in self.affected_by(lead) {
             let (Some(clip), Some(track)) = (self.project.clip(id), self.project.track_of(id).map(|track| track.id)) else { continue };
+
             if id == lead {
                 trims.push((id, track, start, offset, len));
                 continue;
             }
+
             if from_left {
                 let earliest = clip.start.saturating_sub(clip.offset);
                 let latest = clip.end().saturating_sub(shortest).max(earliest);
@@ -156,6 +161,7 @@ impl App {
         let last_row = self.project.tracks.len() as i64 - 1;
         let later = (start as i64 - lead_at.2 as i64).max(-earliest);
         let down = (to_row as i64 - lead_at.1 as i64).clamp(-highest, last_row - lowest);
+
         if later == 0 && down == 0 {
             return;
         }
@@ -177,6 +183,7 @@ impl App {
 
     pub(crate) fn join_selection(&mut self) {
         let clips = self.in_song_order();
+
         if clips.len() < 2 {
             return;
         }
@@ -188,9 +195,11 @@ impl App {
 
     fn consolidate(&mut self, clips: &[ClipId]) -> Result<ClipId, String> {
         let track = self.project.track_of(clips[0]).ok_or("Those clips are gone.")?;
+
         if clips.iter().any(|clip| self.project.track_of(*clip).map(|t| t.id) != Some(track.id)) {
             return Err("Select clips on one track to consolidate them.".into());
         }
+
         if clips.iter().filter_map(|clip| self.project.clip(*clip)).any(|clip| clip.waiting_for_stretch()) {
             return Err("Still working out the time stretch. Try again in a moment.".into());
         }
@@ -210,6 +219,7 @@ impl App {
         let mut alone = self.project.clone();
         alone.tracks.retain(|other| other.id == track_id);
         alone.master = 1.0;
+
         for only in &mut alone.tracks {
             only.gain = 1.0;
             only.muted = false;
@@ -239,6 +249,7 @@ impl App {
 
 fn unused_file(folder: &std::path::Path, name: &str) -> PathBuf {
     let first = folder.join(format!("{name} (consolidated).wav"));
+
     if !first.exists() {
         return first;
     }
@@ -285,6 +296,7 @@ mod nudge_tests {
         assert_eq!(app.project.clip(a).map(|clip| clip.len), Some(3_000));
         assert_eq!(app.project.clip(b).map(|clip| clip.len), Some(3_000), "the other selected clip kept its end");
         let _ = app.update(crate::Message::TrimClip { clip: b, start: 1_500, offset: 500, len: 2_500 });
+
         for clip in [a, b] {
             let found = app.project.clip(clip).unwrap();
             assert_eq!((found.start, found.offset, found.len), (1_500, 500, 2_500), "a selected clip kept its start");

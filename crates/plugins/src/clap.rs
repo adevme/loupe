@@ -47,15 +47,18 @@ impl Library {
                 .get::<*const clap_plugin_entry>(b"clap_entry\0")
                 .map_err(|_| "this file is not a CLAP plugin".to_string())?;
             let entry = *symbol;
+
             if entry.is_null() {
                 return Err("this CLAP plugin has no way in".into());
             }
             let here = CString::new(binary.to_string_lossy().as_bytes()).map_err(|_| "that path cannot be passed on")?;
             let started = (*entry).init.map(|init| init(here.as_ptr())).unwrap_or(true);
+
             if !started {
                 return Err("the plugin refused to start".into());
             }
             let got = (*entry).get_factory.map(|get| get(CLAP_PLUGIN_FACTORY_ID.as_ptr())).unwrap_or(std::ptr::null());
+
             if got.is_null() {
                 return Err("the plugin offers nothing to load".into());
             }
@@ -67,9 +70,11 @@ impl Library {
         let mut classes = Vec::new();
         unsafe {
             let count = (*self.factory).get_plugin_count.map(|count| count(self.factory)).unwrap_or(0);
+
             for index in 0..count {
                 let Some(describe) = (*self.factory).get_plugin_descriptor else { continue };
                 let about = describe(self.factory, index);
+
                 if about.is_null() {
                     continue;
                 }
@@ -94,6 +99,7 @@ impl Library {
         unsafe {
             let describe = (*self.factory).get_plugin_descriptor?;
             let about = describe(self.factory, index as u32);
+
             if about.is_null() || (*about).id.is_null() {
                 return None;
             }
@@ -169,6 +175,7 @@ impl Effect {
         unsafe {
             let make = (*library.factory).create_plugin.ok_or("this plugin cannot be made")?;
             let plugin = make(library.factory, host.as_mut() as *mut clap_host, id.as_ptr());
+
             if plugin.is_null() {
                 return Err("the plugin would not be made".into());
             }
@@ -177,15 +184,18 @@ impl Effect {
                     gone(plugin);
                 }
             };
+
             if !(*plugin).init.map(|init| init(plugin)).unwrap_or(false) {
                 let_go();
                 return Err("the plugin would not start up".into());
             }
             let awake = (*plugin).activate.map(|go| go(plugin, rate, 1, block as u32)).unwrap_or(false);
+
             if !awake {
                 let_go();
                 return Err("the plugin refused this sample rate or block size".into());
             }
+
             if let Some(go) = (*plugin).start_processing {
                 go(plugin);
             }
@@ -216,10 +226,12 @@ impl Effect {
 
     fn process_piece(&mut self, audio: &mut [[f32; 2]], side: &[[f32; 2]]) {
         let frames = audio.len().min(self.left.len());
+
         for (i, frame) in audio.iter().take(frames).enumerate() {
             self.left[i] = frame[0];
             self.right[i] = frame[1];
         }
+
         for i in 0..frames {
             let frame = side.get(i).copied().unwrap_or([0.0; 2]);
             self.side_left[i] = frame[0];
@@ -260,12 +272,14 @@ impl Effect {
                 in_events: &coming,
                 out_events: &going,
             };
+
             if let Some(run) = (*self.plugin).process {
                 if run(self.plugin, &data) == CLAP_PROCESS_ERROR {
                     return;
                 }
             }
         }
+
         for (i, frame) in audio.iter_mut().take(frames).enumerate() {
             frame[0] = self.left[i];
             frame[1] = self.right[i];
@@ -280,14 +294,17 @@ impl Effect {
         unsafe {
             let Some(get) = (*self.plugin).get_extension else { return out };
             let found = get(self.plugin, clap_sys::ext::params::CLAP_EXT_PARAMS.as_ptr());
+
             if found.is_null() {
                 return out;
             }
             let part = found as *const clap_sys::ext::params::clap_plugin_params;
             let count = (*part).count.map(|count| count(self.plugin)).unwrap_or(0);
             let Some(about) = (*part).get_info else { return out };
+
             for index in 0..count.min(crate::wording::MOST_KNOBS as _) {
                 let mut info: clap_sys::ext::params::clap_param_info = std::mem::zeroed();
+
                 if !about(self.plugin, index, &mut info) {
                     continue;
                 }
@@ -341,6 +358,7 @@ impl Effect {
 
     fn spread(&self, knob: usize, plain: f64) -> f32 {
         let (low, high) = self.ranges.get(knob).copied().unwrap_or((0.0, 1.0));
+
         if high > low { ((plain - low) / (high - low)).clamp(0.0, 1.0) as f32 } else { 0.0 }
     }
 
@@ -348,6 +366,7 @@ impl Effect {
         let names = self.knobs();
         let Some(part) = self.params() else { return Vec::new() };
         let mut out = Vec::new();
+
         for (knob, (name, id)) in names.into_iter().zip(self.ids.clone()).enumerate() {
             let waiting = self.waiting.iter().find(|kept| kept.param_id == id).map(|kept| kept.value);
             let mut plain = 0.0f64;
@@ -376,6 +395,7 @@ impl Effect {
         let words = std::ffi::CString::new(text).ok()?;
         let mut plain = 0.0f64;
         let read = unsafe { (*part).text_to_value.is_some_and(|read| read(self.plugin, id, words.as_ptr(), &mut plain)) };
+
         if read && plain.is_finite() {
             return Some(self.spread(knob, plain));
         }
@@ -395,6 +415,7 @@ impl Effect {
         unsafe {
             let Some(get) = (*self.plugin).get_extension else { return 0 };
             let found = get(self.plugin, clap_sys::ext::latency::CLAP_EXT_LATENCY.as_ptr());
+
             if found.is_null() {
                 return 0;
             }
@@ -417,6 +438,7 @@ impl Effect {
         unsafe {
             let Some(save) = (*part).save else { return Ok(Vec::new()) };
             let stream = clap_ostream { ctx: &mut held as *mut Vec<u8> as *mut c_void, write: Some(push_bytes) };
+
             if !save(self.plugin, &stream) {
                 return Err("the plugin would not hand over its settings".into());
             }
@@ -433,6 +455,7 @@ impl Effect {
         unsafe {
             let Some(load) = (*part).load else { return Ok(()) };
             let stream = clap_istream { ctx: &mut reading as *mut Reading as *mut c_void, read: Some(pull_bytes) };
+
             if !load(self.plugin, &stream) {
                 return Err("the plugin would not take those settings".into());
             }
@@ -457,6 +480,7 @@ unsafe extern "C" fn pull_bytes(stream: *const clap_istream, buffer: *mut c_void
     let reading = &mut *((*stream).ctx as *mut Reading);
     let left = reading.held.len() - reading.at;
     let take = left.min(size as usize);
+
     if take > 0 {
         std::ptr::copy_nonoverlapping(reading.held[reading.at..].as_ptr(), buffer as *mut u8, take);
         reading.at += take;
@@ -470,9 +494,11 @@ impl Drop for Effect {
             if let Some(stop) = (*self.plugin).stop_processing {
                 stop(self.plugin);
             }
+
             if let Some(sleep) = (*self.plugin).deactivate {
                 sleep(self.plugin);
             }
+
             if let Some(gone) = (*self.plugin).destroy {
                 gone(self.plugin);
             }

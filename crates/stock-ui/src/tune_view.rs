@@ -88,6 +88,7 @@ impl TuneEditor {
 
     fn in_use(&self) -> (String, &'static str) {
         let name = self.name_in_use();
+
         if !self.follows_key() && !self.follows_scale() {
             return (name, "");
         }
@@ -128,6 +129,7 @@ impl TuneEditor {
         if let Some(history) = &self.history {
             history.latest(&mut self.moments);
         }
+
         if let Some(tuning) = &self.tuning {
             self.following = tuning.following();
             self.waiting = tuning.waiting();
@@ -135,6 +137,7 @@ impl TuneEditor {
         self.heard = self.detected.key();
         self.sure = self.detected.sure();
         let sung: Vec<f32> = self.moments.iter().map(|moment| moment.input).filter(|note| *note >= 0.0).collect();
+
         if let (Some(low), Some(high)) = (sung.iter().copied().reduce(f32::min), sung.iter().copied().reduce(f32::max)) {
             let wanted = (low + high) / 2.0;
             self.middle += (wanted - self.middle) * 0.1;
@@ -174,6 +177,7 @@ impl canvas::Program<Change> for Lines<'_> {
         let editor = self.editor;
         let look = editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -213,14 +217,17 @@ fn draw_notes(frame: &mut canvas::Frame, size: Size, editor: &TuneEditor) {
     let y_of = |note: f32| size.height - (note - low) * per_note;
     let key = editor.key_in_use();
     let scale = editor.steps_in_use();
+
     for note in low.floor() as i32..=(low + NOTES_SHOWN).ceil() as i32 {
         let y = y_of(note as f32);
+
         if !(0.0..=size.height).contains(&y) {
             continue;
         }
         let in_key = scale.contains(&((note - key).rem_euclid(12) as u8));
         let colour = if in_key { look.grid_strong } else { look.grid };
         frame.fill_rectangle(Point::new(LABEL_WIDTH, y.round()), Size::new(size.width - LABEL_WIDTH, 1.0), colour);
+
         if in_key {
             axis_text(frame, &tune_note_name(note as f32), Point::new(4.0, y), &look, (0.0, 0.5));
         }
@@ -231,13 +238,16 @@ fn draw_notes(frame: &mut canvas::Frame, size: Size, editor: &TuneEditor) {
     let trace = |pick: fn(&Moment) -> f32| {
         Path::new(|b| {
             let mut drawing = false;
+
             for (at, moment) in editor.moments.iter().enumerate() {
                 let note = pick(moment);
+
                 if note == SILENT_NOTE || note < 0.0 {
                     drawing = false;
                     continue;
                 }
                 let point = Point::new(x_of(at), y_of(note).clamp(0.0, size.height));
+
                 if drawing {
                     b.line_to(point);
                 } else {

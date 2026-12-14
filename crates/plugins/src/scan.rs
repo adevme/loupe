@@ -35,6 +35,7 @@ struct Remembered {
 impl Remembered {
     fn read() -> Self {
         let mut known = std::collections::HashMap::new();
+
         if let Some(text) = cache_file().and_then(|file| fs::read_to_string(file).ok()) {
             for line in text.lines() {
                 let mut parts = line.split('\t');
@@ -59,14 +60,17 @@ impl Remembered {
 
     fn write(&self) {
         let Some(file) = cache_file() else { return };
+
         if let Some(folder) = file.parent() {
             let _ = fs::create_dir_all(folder);
         }
         let mut text = String::new();
+
         for (path, (stamped, names)) in &self.fresh {
             text.push_str(path);
             text.push('\t');
             text.push_str(stamped);
+
             for one in names {
                 text.push('\t');
                 text.push_str(one);
@@ -146,12 +150,15 @@ pub struct Found {
 pub fn folders() -> Vec<(Format, PathBuf)> {
     let mut places = Vec::new();
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+
     if cfg!(windows) {
         let common = std::env::var_os("CommonProgramFiles").map(PathBuf::from);
+
         if let Some(common) = common {
             places.push((Format::Vst3, common.join("VST3")));
             places.push((Format::Clap, common.join("CLAP")));
         }
+
         if let Some(home) = &home {
             places.push((Format::Clap, home.join("AppData/Local/Programs/Common/CLAP")));
         }
@@ -159,6 +166,7 @@ pub fn folders() -> Vec<(Format, PathBuf)> {
         places.push((Format::Vst3, PathBuf::from("/Library/Audio/Plug-Ins/VST3")));
         places.push((Format::Clap, PathBuf::from("/Library/Audio/Plug-Ins/CLAP")));
         places.push((Format::Au, PathBuf::from("/Library/Audio/Plug-Ins/Components")));
+
         if let Some(home) = &home {
             places.push((Format::Vst3, home.join("Library/Audio/Plug-Ins/VST3")));
             places.push((Format::Clap, home.join("Library/Audio/Plug-Ins/CLAP")));
@@ -171,6 +179,7 @@ pub fn folders() -> Vec<(Format, PathBuf)> {
         places.push((Format::Clap, PathBuf::from("/usr/local/lib/clap")));
         places.push((Format::Lv2, PathBuf::from("/usr/lib/lv2")));
         places.push((Format::Lv2, PathBuf::from("/usr/local/lib/lv2")));
+
         if let Some(home) = &home {
             places.push((Format::Vst3, home.join(".vst3")));
             places.push((Format::Clap, home.join(".clap")));
@@ -191,6 +200,7 @@ pub fn scan(places: &[(Format, PathBuf)]) -> Vec<Found> {
     let mut seen = Remembered::read();
     let mut found = Vec::new();
     let mut wanted: Vec<(PathBuf, Option<String>, String)> = Vec::new();
+
     for (format, place) in places {
         if matches!(format, Format::Au | Format::Stock) {
             continue;
@@ -202,6 +212,7 @@ pub fn scan(places: &[(Format, PathBuf)]) -> Vec<Found> {
         let shared = std::sync::Arc::new(std::sync::Mutex::new(wanted.clone()));
         let hands = std::thread::available_parallelism().map(|many| many.get().min(8)).unwrap_or(4).max(2);
         let mut crews = Vec::new();
+
         for _ in 0..hands {
             let queue = std::sync::Arc::clone(&shared);
             crews.push(std::thread::spawn(move || {
@@ -219,12 +230,14 @@ pub fn scan(places: &[(Format, PathBuf)]) -> Vec<Found> {
             }));
         }
         let mut answers = std::collections::HashMap::new();
+
         for crew in crews {
             for (path, now, names) in crew.join().unwrap_or_default() {
                 seen.keep(&path, &now, &names);
                 answers.insert(path, names);
             }
         }
+
         for (path, vendor, _) in wanted {
             let plain = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             match answers.get(&path).filter(|names| !names.is_empty()) {
@@ -254,9 +267,11 @@ fn look(format: Format, root: &Path, at: &Path, found: &mut Vec<Found>, depth: u
     let Ok(entries) = fs::read_dir(at) else {
         return;
     };
+
     for entry in entries.flatten() {
         let path = entry.path();
         let is_plugin = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(format.extension()));
+
         if is_plugin {
             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let vendor = path
@@ -264,6 +279,7 @@ fn look(format: Format, root: &Path, at: &Path, found: &mut Vec<Found>, depth: u
                 .filter(|parent| *parent != root)
                 .and_then(|parent| parent.file_name())
                 .map(|name| name.to_string_lossy().into_owned());
+
             if format == Format::Vst3 {
                 let now = stamp(&path);
                 match seen.look(&path, &now) {
@@ -285,6 +301,7 @@ fn look(format: Format, root: &Path, at: &Path, found: &mut Vec<Found>, depth: u
                 }
                 continue;
             }
+
             if format == Format::Lv2 {
                 for (index, one) in crate::lv2::plugins_in(&path).into_iter().enumerate() {
                     found.push(Found { name: one.name, path: path.clone(), format, vendor: vendor.clone(), index });

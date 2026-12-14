@@ -105,9 +105,11 @@ impl App {
         let palette = self.palette;
         let shown = self.shown_slots(spot);
         let mut rows = column![].spacing(SLOT_GAP);
+
         for (slot, fx) in &shown {
             rows = rows.push(self.chain_row(spot, *slot, fx));
         }
+
         if shown.is_empty() {
             rows = rows.push(
                 container(text("Nothing on this chain yet.").size(12.5).color(palette.text_dim))
@@ -190,6 +192,7 @@ impl App {
         if self.chain_of(spot).is_none() {
             return Task::none();
         }
+
         if let Some(open) = self.fx_windows.iter().find(|fx| fx.spot == spot) {
             return window::gain_focus(open.id);
         }
@@ -209,6 +212,7 @@ impl App {
         let lost: Vec<window::Id> = self.fx_windows.iter().filter(|fx| self.chain_of(fx.spot).is_none()).map(|fx| fx.id).collect();
         self.fx_windows.retain(|fx| !lost.contains(&fx.id));
         self.fx_windows_closing.extend(lost);
+
         if self.fx_windows_closing.contains(&self.focused) {
             self.focused = self.main_window;
         }
@@ -353,6 +357,7 @@ impl App {
         let (Some((spot, from)), Some((_, to))) = (self.chain_drag.take(), self.chain_over.take()) else {
             return;
         };
+
         if from == to {
             return;
         }
@@ -435,6 +440,7 @@ mod tests {
     fn every_switch(app: &App) -> Vec<bool> {
         let mut found = vec![app.project.master_fx_on];
         found.extend(app.project.master_fx.iter().map(|fx| !fx.bypassed));
+
         for track in &app.project.tracks {
             found.push(track.fx_on);
             found.extend(track.fx.iter().map(|fx| !fx.bypassed));
@@ -492,6 +498,7 @@ mod tests {
         let mut app = App::bare();
         assert_eq!(app.chain_name(Spot::Monitor), "Monitoring");
         assert!(matches!(app.add_to(Spot::Monitor), Message::OpenMonitorPlugins));
+
         for name in ["Denoiser", "RVox", "Pro-R 2"] {
             app.project.apply(Command::AddMonitorFx(plugin(name))).unwrap();
         }
@@ -536,6 +543,7 @@ mod tests {
     fn vox_with(slots: usize) -> (App, TrackId) {
         let mut app = App::bare();
         let Ok(Outcome::Track(track)) = app.project.apply(Command::AddTrack { name: "Vox".into() }) else { panic!("no track") };
+
         for slot in 0..slots {
             app.project.apply(Command::AddFx { track, fx: plugin(&format!("Plugin {slot}")) }).unwrap();
         }
@@ -656,6 +664,7 @@ mod tests {
             operate_on_children: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<()>),
         ) {
             let scroll = std::mem::take(&mut self.scroll_next);
+
             for name in [SLOTS_ID, PINNED_ID] {
                 if id == Some(&iced::advanced::widget::Id::new(name)) {
                     self.found.push((name.to_string(), bounds, self.scrolling > 0));

@@ -27,6 +27,7 @@ pub fn resample(input: &[[f32; 2]], from: u32, to: u32) -> Vec<[f32; 2]> {
                     let first = (centre - half_width).ceil().max(0.0) as usize;
                     let last = ((centre + half_width).floor() as usize).min(input.len() - 1);
                     let (mut left, mut right) = (0.0f64, 0.0f64);
+
                     for (i, sample) in input.iter().enumerate().take(last + 1).skip(first) {
                         let at = ((centre - i as f64) * cutoff).abs() * RESOLUTION as f64;
                         let slot = at as usize;
@@ -59,6 +60,7 @@ fn kernel_table() -> Vec<f64> {
 
 fn bessel_i0(x: f64) -> f64 {
     let (mut sum, mut term) = (1.0, 1.0);
+
     for k in 1..40 {
         term *= (x / (2.0 * k as f64)).powi(2);
         sum += term;

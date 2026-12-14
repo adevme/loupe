@@ -31,6 +31,7 @@ pub fn binary_in(bundle: &Path) -> PathBuf {
     let inside = bundle.join("Contents").join(machine);
     let name = bundle.file_name().map(|name| name.to_os_string()).unwrap_or_default();
     let direct = inside.join(&name);
+
     if direct.exists() {
         return direct;
     }
@@ -46,6 +47,7 @@ fn open_binary(binary: &Path) -> Result<libloading::Library, String> {
         use libloading::os::windows::{Library as WindowsLibrary, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
         let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32;
         let found = unsafe { WindowsLibrary::load_with_flags(binary, flags) };
+
         return match found {
             Ok(library) => Ok(library.into()),
             Err(why) => Err(format!("{} could not be opened: {why}", binary.display())),
@@ -74,6 +76,7 @@ impl Library {
             let factory = ComPtr::from_raw(raw).ok_or("the plugin gave back no factory")?;
             let exit = lib.get::<unsafe extern "C" fn() -> bool>(exit_name()).ok().map(|symbol| *symbol);
             let us = crate::context::ours();
+
             if let Some(newer) = factory.cast::<vst3::Steinberg::IPluginFactory3>() {
                 let context = us
                     .as_com_ref::<vst3::Steinberg::FUnknown>()
@@ -94,8 +97,10 @@ impl Library {
         let mut classes = Vec::new();
         unsafe {
             let count = self.factory.countClasses();
+
             for index in 0..count {
                 let mut info = std::mem::zeroed();
+
                 if self.factory.getClassInfo(index, &mut info) != vst3::Steinberg::kResultOk {
                     continue;
                 }
@@ -119,6 +124,7 @@ unsafe fn make_from<I: vst3::Interface>(factory: &ComPtr<IPluginFactory>, id: &[
     let cid = id.map(|b| b as i8);
     let iid = I::IID;
     let ok = factory.createInstance(cid.as_ptr(), &iid as *const _ as *const i8, &mut made);
+
     if ok != vst3::Steinberg::kResultOk || made.is_null() {
         return Err("the plugin would not make that part".into());
     }
@@ -213,6 +219,7 @@ impl Effect {
                 maxSamplesPerBlock: block as i32,
                 sampleRate: rate,
             };
+
             if processor.setupProcessing(&mut setup) != kResultOk {
                 return Err("the plugin refused this sample rate or block size".into());
             }
@@ -223,9 +230,11 @@ impl Effect {
             let main_out = channels_on(&component, BusDirections_::kOutput as i32, 0, outs);
             let side_in = channels_on(&component, BusDirections_::kInput as i32, 1, ins);
             let widest = main_in.max(main_out).max(2) as usize;
+
             for bus in 0..ins {
                 component.activateBus(MediaTypes_::kAudio as i32, BusDirections_::kInput as i32, bus, 1);
             }
+
             for bus in 0..outs {
                 component.activateBus(MediaTypes_::kAudio as i32, BusDirections_::kOutput as i32, bus, 1);
             }
@@ -260,6 +269,7 @@ impl Effect {
             document.start_reading();
         }
         let made = self.editor_recipe().make()?;
+
         if let Some(document) = self.ara.as_ref() {
             document.select();
         }
@@ -340,6 +350,7 @@ impl Effect {
                 self.context = playing_at(at + into as i64, self.rate, tempo);
                 self.process_as_told(piece, beside);
             });
+
             return;
         }
         self.process_with(audio, side);
@@ -360,6 +371,7 @@ impl Effect {
 
     fn controller(&mut self) -> Option<ComPtr<vst3::Steinberg::Vst::IEditController>> {
         use vst3::Steinberg::Vst::IEditController;
+
         if let Some(found) = self.controller.as_ref() {
             return Some(found.clone());
         }
@@ -371,6 +383,7 @@ impl Effect {
             match separate {
                 Some(controller) => {
                     let context = self.us.as_com_ref::<vst3::Steinberg::FUnknown>().map(|found| found.as_ptr()).unwrap_or(std::ptr::null_mut());
+
                     if controller.initialize(context) != kResultOk {
                         return None;
                     }
@@ -394,8 +407,10 @@ impl Effect {
         let Some(controller) = self.controller() else { return out };
         unsafe {
             let count = controller.getParameterCount();
+
             for index in 0..count.min(crate::wording::MOST_KNOBS as _) {
                 let mut about: vst3::Steinberg::Vst::ParameterInfo = std::mem::zeroed();
+
                 if controller.getParameterInfo(index, &mut about) != kResultOk {
                     continue;
                 }
@@ -422,8 +437,10 @@ impl Effect {
         use vst3::Steinberg::Vst::IEditControllerTrait;
         let names = self.knobs();
         let Some(controller) = self.controller() else { return Vec::new() };
+
         if let Ok(state) = self.settings() {
             let wrapper = crate::stream::Bytes::holding(state);
+
             if let Some(stream) = wrapper.as_com_ref::<vst3::Steinberg::IBStream>() {
                 unsafe {
                     controller.setComponentState(stream.as_ptr());
@@ -431,6 +448,7 @@ impl Effect {
             }
         }
         let mut out = Vec::new();
+
         for (name, id) in names.into_iter().zip(self.ids.clone()) {
             let value = self.turns.get(id).unwrap_or_else(|| unsafe { controller.getParamNormalized(id) });
             let mut words = [0u16; 128];
@@ -449,6 +467,7 @@ impl Effect {
 
     pub fn from_text(&mut self, knob: usize, text: &str) -> Option<f32> {
         use vst3::Steinberg::Vst::IEditControllerTrait;
+
         if self.ids.is_empty() {
             let _ = self.knobs();
         }
@@ -458,6 +477,7 @@ impl Effect {
         words.push(0);
         let mut value = 0.0f64;
         let found = unsafe { controller.getParamValueByString(id, words.as_mut_ptr(), &mut value) };
+
         if found == kResultOk && value.is_finite() {
             return Some(value.clamp(0.0, 1.0) as f32);
         }
@@ -484,6 +504,7 @@ impl Effect {
         let Some(unpacked) = unpack(state) else {
             let settled = self.take_settings(state);
             self.begin_reading();
+
             return settled;
         };
         let restored = match self.ara.as_mut() {
@@ -544,16 +565,20 @@ impl Effect {
 
     fn process_as_told(&mut self, audio: &mut [[f32; 2]], side: &[[f32; 2]]) {
         let frames = audio.len().min(self.main[0].len());
+
         for channel in self.main.iter_mut().skip(2) {
             channel[..frames].fill(0.0);
         }
+
         for channel in self.side.iter_mut().skip(2) {
             channel[..frames].fill(0.0);
         }
+
         for (i, frame) in audio.iter().take(frames).enumerate() {
             self.main[0][i] = frame[0];
             self.main[1][i] = frame[1];
         }
+
         for i in 0..frames {
             let frame = side.get(i).copied().unwrap_or([0.0; 2]);
             self.side[0][i] = frame[0];
@@ -562,10 +587,12 @@ impl Effect {
         self.turns.take_in();
         unsafe {
             let mut channels = [std::ptr::null_mut::<f32>(); MOST_CHANNELS];
+
             for (slot, channel) in channels.iter_mut().zip(self.main.iter_mut()) {
                 *slot = channel.as_mut_ptr();
             }
             let mut side_channels = [std::ptr::null_mut::<f32>(); MOST_CHANNELS];
+
             for (slot, channel) in side_channels.iter_mut().zip(self.side.iter_mut()) {
                 *slot = channel.as_mut_ptr();
             }
@@ -600,6 +627,7 @@ impl Effect {
             self.processor.process(&mut data);
         }
         let right = if self.main_out == 1 { 0 } else { 1 };
+
         for (i, frame) in audio.iter_mut().take(frames).enumerate() {
             frame[0] = self.main[0][i];
             frame[1] = self.main[right][i];
@@ -635,6 +663,7 @@ unsafe fn join_ara(component: &ComPtr<IComponent>, region: &Region) -> Result<Op
         Ok(document) => document,
         Err(why) => {
             let_go(entry);
+
             return Err(why);
         }
     };
@@ -664,9 +693,11 @@ pub fn where_the_song_is(song: &crate::wire::Song, rate: f64, since: i64) -> vst
     use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{kPlaying, kProjectTimeMusicValid, kRecording, kTempoValid, kTimeSigValid};
     let mut context: vst3::Steinberg::Vst::ProcessContext = unsafe { std::mem::zeroed() };
     let mut state = (kTempoValid | kTimeSigValid | kProjectTimeMusicValid) as u32;
+
     if song.playing {
         state |= kPlaying as u32;
     }
+
     if song.recording {
         state |= kRecording as u32;
     }
@@ -752,6 +783,7 @@ unsafe fn channels_on(component: &ComPtr<IComponent>, direction: i32, index: i32
         return 2;
     }
     let mut info: vst3::Steinberg::Vst::BusInfo = std::mem::zeroed();
+
     if component.getBusInfo(MediaTypes_::kAudio as i32, direction, index, &mut info) != kResultOk {
         return 2;
     }
@@ -778,6 +810,7 @@ impl EditorRecipe {
                 .unwrap_or(std::ptr::null_mut());
             let mut refused = String::new();
             let mut separate = None;
+
             for id in &self.ids {
                 match make_from::<IEditController>(&self.factory, id) {
                     Ok(controller) => {

@@ -31,16 +31,19 @@ pub fn printed_name(take: &Path) -> PathBuf {
 pub fn print_take(dry: &Source, take: &Path, want: &[Wanted], rate: u32, host: &Path) -> Result<Source, String> {
     let mut rack = Rack::with_room_for(host.to_path_buf(), rate, BLOCK, want.len().max(1));
     let troubles = rack.reconcile(want);
+
     if !troubles.is_empty() {
         return Err(troubles.join(", "));
     }
     let until = Instant::now() + OPENS_WITHIN;
+
     while !rack.ready() {
         if Instant::now() > until {
             return Err("the Rec plugins took too long to open".into());
         }
         std::thread::sleep(LOOKS_EVERY);
     }
+
     if let Some(slot) = rack.slots().iter().find(|slot| slot.trouble.is_some()) {
         return Err(format!("{}: {}", slot.name, slot.trouble.clone().unwrap_or_default()));
     }
@@ -48,6 +51,7 @@ pub fn print_take(dry: &Source, take: &Path, want: &[Wanted], rate: u32, host: &
     let total = dry.frames.len() + delay;
     let mut out = Vec::with_capacity(total);
     let mut block = Vec::with_capacity(BLOCK);
+
     for start in (0..total).step_by(BLOCK) {
         block.clear();
         block.extend((start..(start + BLOCK).min(total)).map(|at| dry.frames.get(at).copied().unwrap_or([0.0; 2])));
