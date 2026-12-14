@@ -24,6 +24,7 @@ fn main() {
     let vendor = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/lame");
     println!("cargo:rerun-if-changed={}", vendor.display());
     let mut build = cc::Build::new();
+
     for source in SOURCES {
         build.file(vendor.join("libmp3lame").join(source));
     }

@@ -123,9 +123,11 @@ impl Effect for Gate {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         for frame in audio.iter_mut() {
             let heard = frame[0].abs().max(frame[1].abs());
             self.level = if heard > self.level { heard } else { heard + (self.level - heard) * self.detect_fall };
+
             if self.level >= self.open_at {
                 self.open = true;
                 self.held = self.hold;
@@ -185,6 +187,7 @@ mod tests {
         gate.set(HOLD, 200.0);
         gate.prepare(rate);
         let mut audio: Vec<Frame> = sine(rate, 200.0, 0.5, 9_600);
+
         for frame in &mut audio[4_800..7_200] {
             *frame = [frame[0] * 0.003, frame[1] * 0.003];
         }

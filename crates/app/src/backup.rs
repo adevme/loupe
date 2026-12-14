@@ -67,6 +67,7 @@ pub fn write(place: &Place, text: &str, keep: usize) -> io::Result<PathBuf> {
 
 fn prune(place: &Place, keep: usize) {
     let mut kept = backups(place);
+
     while kept.len() > keep.max(1) {
         let oldest = kept.remove(0);
         let _ = fs::remove_file(oldest);
@@ -98,6 +99,7 @@ pub fn remember(place: Place, text: String, keep: usize) {
 
 pub fn last_chance() {
     let latest = LATEST.lock().unwrap_or_else(|held| held.into_inner());
+
     if let Some((place, text, keep)) = latest.as_ref() {
         let _ = write(place, text, *keep + 1);
     }
@@ -111,6 +113,7 @@ pub fn mark_running(place: &Place) {
     let Some(file) = running_file(std::process::id()) else {
         return;
     };
+
     if let Some(folder) = file.parent() {
         let _ = fs::create_dir_all(folder);
     }
@@ -146,12 +149,14 @@ pub fn find_lost() -> Vec<Lost> {
     };
     let mine = std::process::id();
     let mut lost = Vec::new();
+
     for entry in fs::read_dir(&dir).into_iter().flatten().filter_map(Result::ok) {
         let marker = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(id) = name.strip_prefix(RUNNING_PREFIX).and_then(|id| id.parse::<u32>().ok()) else {
             continue;
         };
+
         if id == mine || still_running(id) {
             continue;
         }
@@ -209,6 +214,7 @@ mod windows {
     pub fn still_running(id: u32) -> bool {
         unsafe {
             let process = OpenProcess(QUERY_LIMITED_INFORMATION, 0, id);
+
             if process == 0 {
                 return false;
             }
@@ -248,6 +254,7 @@ mod tests {
         fs::write(folder.join("Song notes.txt"), "mine").unwrap();
         fs::write(folder.join("Song.lp"), "mine").unwrap();
         fs::write(folder.join("Other 2026-10-01 10-00-00.lp"), "mine").unwrap();
+
         for (n, stamp) in ["2026-10-01 10-00-00", "2026-10-01 11-00-00", "2026-10-02 09-30-00", "2026-10-02 09-30-01"].iter().enumerate() {
             fs::write(folder.join(format!("Song {stamp}.lp")), format!("{n}")).unwrap();
         }
@@ -257,6 +264,7 @@ mod tests {
         assert_eq!(left.last(), Some(&written));
         assert_eq!(fs::read_to_string(&written).unwrap(), "newest");
         assert!(left[0].ends_with("Song 2026-10-02 09-30-00.lp"));
+
         for untouched in ["Song notes.txt", "Song.lp", "Other 2026-10-01 10-00-00.lp"] {
             assert!(folder.join(untouched).exists(), "{untouched} was removed");
         }

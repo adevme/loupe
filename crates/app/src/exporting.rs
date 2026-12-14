@@ -27,6 +27,7 @@ const NORMALISE_CHOICES: [Normalise; 9] = [
 
 fn normalise_choices(chosen: Normalise) -> Vec<Normalise> {
     let mut choices = NORMALISE_CHOICES.to_vec();
+
     if !choices.contains(&chosen) {
         choices.push(chosen);
     }
@@ -35,6 +36,7 @@ fn normalise_choices(chosen: Normalise) -> Vec<Normalise> {
 
 fn rate_words(format: Format, rate: u32) -> String {
     let written = if format == Format::Mp3Cbr320 { Format::mp3_rate(rate) } else { rate };
+
     if written == rate {
         format!("{rate} Hz, the project's sample rate")
     } else {
@@ -50,6 +52,7 @@ impl App {
 
     pub(crate) fn choose_export(&mut self, change: impl FnOnce(&mut crate::settings::ExportChoices)) {
         change(&mut self.export);
+
         for (key, value) in self.export.entries() {
             if let Err(why) = crate::settings::save(key, &value) {
                 self.problem = Some(format!("Could not save settings: {why}"));
@@ -74,6 +77,7 @@ impl App {
                 ],
             ]
             .spacing(16);
+
             return self.window("Export".to_string(), body.into(), 460.0);
         };
 
@@ -98,6 +102,7 @@ impl App {
             text(rate_words(chosen.format, self.project.rate)).size(12).color(palette.text_dim),
         ]
         .spacing(14);
+
         if let Some(bits) = chosen.format.bits() {
             options = options.push(
                 checkbox(format!("Dither to {bits} bit (TPDF)"), chosen.dither())
@@ -112,6 +117,7 @@ impl App {
                 .text_size(13)
                 .size(16),
         );
+
         if self.loop_range.is_some() {
             options = options.push(
                 checkbox("Only the selected range", self.export_range_only)
@@ -167,11 +173,13 @@ impl App {
             return Task::none();
         };
         let still_stretching = self.project.clips().filter(|clip| clip.waiting_for_stretch()).count();
+
         if still_stretching > 0 {
             self.problem = Some(format!(
                 "Still working out the time stretch on {still_stretching} clip{}. Try again in a moment.",
                 if still_stretching == 1 { "" } else { "s" }
             ));
+
             return self.stretch_waiting();
         }
         let folder = next_version_folder(&exports);
@@ -207,11 +215,13 @@ impl App {
                 Box::new(crate::racks::Racks::new(rate, loupe_engine::EXPORT_BLOCK, crate::racks::Peeks::default(), plugins_off, crate::racks::Falls::default()).away_from_the_audio_thread());
             racks.follow(&project);
             let waited = std::time::Instant::now();
+
             while racks.still_opening() && waited.elapsed() < OPENS_WITHIN {
                 racks.nudge();
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             let missing = racks.not_ready();
+
             if !missing.is_empty() {
                 let _ = done.send(Err(unloaded_plugins(&missing)));
                 return;
@@ -236,6 +246,7 @@ impl App {
             text(where_it_went.clone()).size(12.5).font(palette.mono).color(palette.text_dim).wrapping(text::Wrapping::Glyph),
         ]
         .spacing(10);
+
         if let Some(note) = note {
             body = body.push(text(note.to_string()).size(12.5).color(palette.text_dim));
         }

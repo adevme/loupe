@@ -114,6 +114,7 @@ fn params() -> &'static [Param] {
     PARAMS.get_or_init(|| {
         let text = |value: String| -> &'static str { Box::leak(value.into_boxed_str()) };
         let mut all = Vec::with_capacity(COUNT);
+
         for band in 1..=BANDS {
             let id = |what: &str| text(format!("band_{band}_{what}"));
             let name = |what: &str| text(format!("Band {band} {what}"));
@@ -126,6 +127,7 @@ fn params() -> &'static [Param] {
             all.push(Param::choice(id("place"), name("placement"), &PLACES, 0));
         }
         all.push(Param::new("output", "Output", -36.0, 36.0, 0.0, Unit::Decibels));
+
         for band in 1..=BANDS {
             let id = |what: &str| text(format!("band_{band}_{what}"));
             let name = |what: &str| text(format!("Band {band} {what}"));
@@ -235,11 +237,13 @@ impl Band {
 
     fn follow(&mut self, rate: f32) {
         self.moved_db = self.moved_by();
+
         if (self.moved_db - self.designed_db).abs() < REDESIGN_STEP_DB {
             return;
         }
         self.designed_db = self.moved_db;
         let (designs, count) = design(self.shape, rate, self.hz, self.gain_db + self.moved_db, self.q, self.slope);
+
         for (section, design) in self.sections.iter_mut().zip(designs).take(count) {
             section.c = design.wide();
         }
@@ -299,16 +303,19 @@ pub fn design(shape: BandShape, rate: f32, hz: f32, gain_db: f32, q: f32, slope:
             let order = SLOPE_ORDERS[slope.min(SLOPE_ORDERS.len() - 1)];
             let pairs = order / 2;
             let mut count = 0;
+
             for k in 1..=pairs {
                 let step = if order % 2 == 0 { (2 * k - 1) as f32 / (2 * order) as f32 } else { k as f32 / order as f32 };
                 let angle = step * std::f32::consts::PI;
                 let mut section_q = 1.0 / (2.0 * angle.cos());
+
                 if k == pairs {
                     section_q *= q / BUTTERWORTH;
                 }
                 designs[count] = Coefficients::design(kind, rate, hz, section_q, 0.0);
                 count += 1;
             }
+
             if order % 2 == 1 {
                 designs[count] = Coefficients::gentle(kind, rate, hz);
                 count += 1;
@@ -386,6 +393,7 @@ impl Equalizer {
             let range_db = self.values.get(dynamic_knob(index, Dynamic::Range));
             let rate = self.rate;
             let band = &mut self.bands[index];
+
             if !dynamic {
                 band.moved_db = 0.0;
                 band.envelope = 0.0;
@@ -414,8 +422,10 @@ impl Equalizer {
             band.place = place;
             band.designs = designs;
             band.count = count;
+
             for (section, design) in band.sections.iter_mut().zip(designs) {
                 section.c = design.wide();
+
                 if restart {
                     section.first = [0.0; 2];
                     section.second = [0.0; 2];
@@ -489,6 +499,7 @@ impl Effect for Equalizer {
             band.envelope = 0.0;
             band.detector.first = [0.0; 2];
             band.detector.second = [0.0; 2];
+
             for section in &mut band.sections {
                 section.first = [0.0; 2];
                 section.second = [0.0; 2];
@@ -502,10 +513,12 @@ impl Effect for Equalizer {
         }
         let scopes = self.scopes.clone();
         let mut at = scopes.after.writer();
+
         for frame in audio.iter_mut() {
             scopes.before.put(at, (frame[0] + frame[1]) * 0.5);
             let output = self.output.next();
             let (attack, release) = (self.attack, self.release);
+
             for band in self.bands.iter_mut().filter(|band| band.active) {
                 if band.dynamic {
                     band.listen(frame, attack, release);
@@ -513,8 +526,10 @@ impl Effect for Equalizer {
                 band.process(frame);
             }
             self.since_follow += 1;
+
             if self.since_follow >= REDESIGN_EVERY {
                 self.since_follow = 0;
+
                 for (index, band) in self.bands.iter_mut().enumerate().filter(|(_, band)| band.active && band.dynamic) {
                     band.follow(self.rate);
                     scopes.moves[index].store(band.moved_db.to_bits(), Ordering::Relaxed);
@@ -527,6 +542,7 @@ impl Effect for Equalizer {
         }
         scopes.before.publish(at);
         scopes.after.publish(at);
+
         for band in self.bands.iter_mut().filter(|band| band.active) {
             for section in &mut band.sections[..band.count] {
                 section.settle();

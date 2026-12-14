@@ -23,6 +23,7 @@ impl Knobs {
             return Vec::new();
         };
         let value = param.clamp(value);
+
         if self.values[index] == value {
             return Vec::new();
         }

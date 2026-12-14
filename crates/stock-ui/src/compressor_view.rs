@@ -73,6 +73,7 @@ fn draw_transfer(frame: &mut canvas::Frame, size: Size, editor: &CompressorEdito
         let share = |db: f32| ((db - LOWEST_DB) / -LOWEST_DB).clamp(0.0, 1.0);
         Point::new(pad + share(input) * inner.width, pad + inner.height - share(output) * inner.height)
     };
+
     for db in [-48.0, -36.0, -24.0, -12.0] {
         let p = at(db, db);
         frame.fill_rectangle(Point::new(p.x.round(), pad), Size::new(1.0, inner.height), look.grid);
@@ -93,6 +94,7 @@ fn draw_transfer(frame: &mut canvas::Frame, size: Size, editor: &CompressorEdito
     frame.stroke(&line, Stroke::default().with_color(look.accent).with_width(2.0));
     let threshold = at(curve.threshold, curve.threshold);
     frame.fill_rectangle(Point::new(threshold.x.round(), pad), Size::new(1.0, inner.height), fade(look.accent, 0.3));
+
     if let Some(last) = editor.moments.last().filter(|moment| moment.input > 1e-4) {
         let input = loupe_stock_db(last.input);
         let dot = at(input, input + curve.reduction(input) + makeup);
@@ -113,6 +115,7 @@ impl canvas::Program<Change> for Scroll<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let look = self.editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -156,6 +159,7 @@ pub(crate) fn draw_levels(frame: &mut canvas::Frame, size: Size, look: &Look, mo
         let db = loupe_stock_db(gain).clamp(LOWEST_DB, HIGHEST_DB);
         bottom - (db - LOWEST_DB) / (HIGHEST_DB - LOWEST_DB) * tall
     };
+
     for db in [0.0, -6.0, -12.0, -24.0, -36.0, -48.0] {
         let y = level_y(10f32.powf(db / 20.0));
         guide(frame, Point::new(0.0, y), width, if db == 0.0 { look.grid_strong } else { look.grid });
@@ -169,6 +173,7 @@ pub(crate) fn draw_levels(frame: &mut canvas::Frame, size: Size, look: &Look, mo
     let blue = look.accent;
     fill_under(frame, &output, bottom, fade(blue, 0.38), fade(blue, 0.05));
     frame.stroke(&polyline(&output), Stroke::default().with_color(fade(blue, 0.9)).with_width(1.2));
+
     if let Some(db) = line_at {
         let y = level_y(10f32.powf(db / 20.0));
         dashed(frame, Point::new(0.0, y), width, fade(look.accent, 0.75));

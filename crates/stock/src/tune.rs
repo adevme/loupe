@@ -174,6 +174,7 @@ impl Tune {
 
     fn steps_in_use(&self) -> &'static [u8] {
         let scale = self.values.get(SCALE);
+
         if scale == FOLLOWED_SCALE {
             return match self.following {
                 Some(key) if key < 12 => STEPS[1],
@@ -189,6 +190,7 @@ impl Tune {
             self.waiting = None;
             self.waited = 0;
             self.tuning.tell(None, None);
+
             return;
         }
         match self.detected.settled() {
@@ -199,6 +201,7 @@ impl Tune {
                     self.waiting = Some(key);
                     self.waited = 0;
                 }
+
                 if self.waited >= self.hold_for && !self.voiced {
                     self.following = Some(key);
                     self.waiting = None;
@@ -230,16 +233,20 @@ impl Tune {
         let window = len - longest;
         let start = len - window - longest;
         let loudest = self.squeezed[start..].iter().fold(0.0f32, |top, sample| top.max(sample.abs()));
+
         if loudest < gain_of(QUIETEST_DB) || longest <= shortest {
             self.voiced = false;
             self.target = SILENT_NOTE;
+
             return;
         }
         self.difference.clear();
         self.difference.push(1.0);
         let mut running = 0.0;
+
         for lag in 1..=longest {
             let mut total = 0.0;
+
             for at in start..start + window {
                 let gap = self.squeezed[at] - self.squeezed[at + lag];
                 total += gap * gap;
@@ -249,6 +256,7 @@ impl Tune {
         }
         let mut found = None;
         let mut lag = shortest;
+
         while lag < longest {
             if self.difference[lag] < CLEAR_ENOUGH {
                 while lag + 1 < longest && self.difference[lag + 1] < self.difference[lag] {
@@ -262,6 +270,7 @@ impl Tune {
         let Some(lag) = found else {
             self.voiced = false;
             self.target = SILENT_NOTE;
+
             return;
         };
         let (before, here, after) = (self.difference[lag - 1], self.difference[lag], self.difference[lag + 1]);
@@ -280,12 +289,15 @@ impl Tune {
         let near = self.sung.round() as i32;
         let mut best = self.target;
         let mut best_gap = if self.target >= 0.0 { (self.sung - self.target).abs() - STICKY } else { f32::MAX };
+
         for note in near - 2..=near + 2 {
             let class = (note - key).rem_euclid(12) as u8;
+
             if !steps.contains(&class) {
                 continue;
             }
             let gap = (self.sung - note as f32).abs();
+
             if gap < best_gap {
                 best_gap = gap;
                 best = note as f32;
@@ -297,9 +309,11 @@ impl Tune {
     fn place_grain(&mut self, centre: f64, shift: f32) {
         let period = if self.voiced { self.period } else { self.unvoiced_period() };
         let spacing = period as f64 / shift as f64;
+
         while self.mark + period as f64 / 2.0 < centre {
             self.mark += period as f64;
         }
+
         if self.mark > centre + period as f64 {
             self.mark = centre;
         }
@@ -308,6 +322,7 @@ impl Tune {
         let squash = self.squash();
         let scale = spacing as f32 / half;
         let from = self.mark;
+
         for step in -reach..=reach {
             if step.unsigned_abs() as f32 > half {
                 continue;
@@ -332,6 +347,7 @@ impl Tune {
 
     fn note_moment(&mut self) {
         self.since_moment += 1;
+
         if self.since_moment < self.moment_every {
             return;
         }
@@ -413,6 +429,7 @@ impl Effect for Tune {
 
     fn process(&mut self, audio: &mut [Frame]) {
         self.hear_detected(audio.len());
+
         if self.values.take_change() && self.voiced {
             self.target = SILENT_NOTE;
             self.choose_target();
@@ -420,11 +437,13 @@ impl Effect for Tune {
         let speed = self.values.get(SPEED);
         self.follow = if speed <= 0.0 { 0.0 } else { (-1.0 / (speed * 0.001 * self.rate)).exp() };
         let amount = self.values.get(AMOUNT) / 100.0;
+
         for frame in audio.iter_mut() {
             let at = (self.now % KEPT as u64) as usize;
             self.heard[at] = *frame;
             self.squeeze_sum += (frame[0] + frame[1]) * 0.5;
             self.squeeze_count += 1;
+
             if self.squeeze_count == SQUEEZE {
                 self.squeezed.rotate_left(1);
                 let last = self.squeezed.len() - 1;
@@ -433,6 +452,7 @@ impl Effect for Tune {
                 self.squeeze_count = 0;
             }
             self.since_detect += 1;
+
             if self.since_detect >= self.detect_every {
                 self.since_detect = 0;
                 self.detect();
@@ -443,6 +463,7 @@ impl Effect for Tune {
             let period = if self.voiced { self.period } else { self.unvoiced_period() };
             let half = period;
             let needs = half as f64 * self.squash().max(1.0) as f64;
+
             while self.next_grain <= self.now as f64 - needs {
                 let centre = self.next_grain;
                 self.place_grain(centre, shift);
@@ -470,6 +491,7 @@ mod tests {
 
     fn heard_hz(audio: &[Frame], rate: f32) -> f32 {
         let mut crossings = Vec::new();
+
         for at in 1..audio.len() {
             if audio[at - 1][0] < 0.0 && audio[at][0] >= 0.0 {
                 let before = audio[at - 1][0];
@@ -489,6 +511,7 @@ mod tests {
         let scores: Vec<f32> = (0..longest + 2).map(|lag| if lag >= shortest { score(lag) } else { 0.0 }).collect();
         let top = scores.iter().fold(0.0f32, |top, s| top.max(*s));
         let mut best = (shortest..longest).find(|lag| scores[*lag] >= 0.85 * top).unwrap();
+
         while scores[best + 1] > scores[best] {
             best += 1;
         }
@@ -554,6 +577,7 @@ mod tests {
     #[test]
     fn a_sharp_note_comes_down_at_an_even_level_and_formant_moves_leave_the_pitch_alone() {
         let rate = 44_100.0;
+
         for formant in [0.0, 5.0, -5.0] {
             let mut tune = Tune::new();
             tune.prepare(rate);
@@ -564,6 +588,7 @@ mod tests {
             run(&mut tune, &mut audio);
             let hz = repeats_hz(&audio[22_000..], rate);
             assert!((hz - 329.63).abs() < 3.0, "formant {formant}: came out at {hz} Hz");
+
             if formant == 0.0 {
                 let peaks: Vec<f32> = audio[22_000..].chunks(441).map(|part| part.iter().fold(0.0f32, |top, frame| top.max(frame[0].abs()))).collect();
                 let (low, high) = peaks.iter().fold((f32::MAX, 0.0f32), |(low, high), peak| (low.min(*peak), high.max(*peak)));
@@ -587,6 +612,7 @@ mod tests {
             })
             .collect();
         let mut targets = Vec::new();
+
         for block in audio.chunks_mut(480) {
             tune.process(block);
             targets.push(tune.target);
@@ -603,6 +629,7 @@ mod tests {
         tune.set(SPEED, 300.0);
         let mut audio = sine(rate, 440.0 * 2f32.powf(-0.4 / 12.0), 0.5, 48_000);
         let mut seen = Vec::new();
+
         for block in audio.chunks_mut(480) {
             tune.process(block);
             seen.push(tune.applied);
@@ -645,6 +672,7 @@ mod tests {
     #[test]
     fn a_shaky_or_fresh_reading_is_not_followed() {
         let rate = 48_000.0;
+
         for (sure, seconds) in [(0.3, 20.0), (0.9, 4.0)] {
             let mut tune = Tune::new();
             tune.prepare(rate);
@@ -729,6 +757,7 @@ mod tests {
         let saved: Vec<u8> = (0..tune.params().len()).flat_map(|index| tune.value(index).to_le_bytes()).collect();
         let mut again = Tune::new();
         again.prepare(rate);
+
         for (index, four) in saved.chunks_exact(4).enumerate() {
             again.set(index, f32::from_le_bytes([four[0], four[1], four[2], four[3]]));
         }

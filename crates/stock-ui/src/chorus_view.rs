@@ -59,6 +59,7 @@ impl canvas::Program<Change> for Sweep<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let look = self.editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -72,15 +73,18 @@ impl canvas::Program<Change> for Sweep<'_> {
         let bottom = size.height - INSET - 8.0;
         let tall = (bottom - TOP_GAP - INSET).max(1.0);
         let y_of = |ms: f32| bottom - (ms / HIGHEST_MS).clamp(0.0, 1.0) * tall;
+
         for ms in LABELS_MS {
             let y = y_of(ms);
             guide(&mut frame, Point::new(left, y), width, if ms == 0.0 { look.grid_strong } else { look.grid });
             axis_text(&mut frame, &format!("{ms:.0} ms"), Point::new(size.width - INSET - 2.0, y), &look, (1.0, 0.5));
         }
+
         for second in 1..SHOWN_SECONDS as usize {
             let x = (left + second as f32 / SHOWN_SECONDS * width).round();
             frame.fill_rectangle(Point::new(x, TOP_GAP + INSET), Size::new(1.0, tall), look.grid);
         }
+
         for (shift, colour, label, tag_x) in [(0.0, look.accent, "LEFT", 0.0), (offset, look.neutral(), "RIGHT", 52.0)] {
             let points: Vec<Point> = (0..=STEPS)
                 .map(|step| {

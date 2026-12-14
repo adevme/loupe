@@ -107,6 +107,7 @@ impl App {
         if chosen == self.audio {
             return Task::none();
         }
+
         if self.recording.is_some() {
             self.notice = Some("Stop recording first.".into());
             return Task::none();
@@ -126,6 +127,7 @@ impl App {
         self.audio = chosen;
         let task = self.restart_audio();
         self.refresh_audio_lists();
+
         if let Some(why) = saved {
             self.problem = Some(format!("Could not save settings: {why}"));
         }
@@ -147,12 +149,14 @@ impl App {
         self.note_audio_for_crashes();
         self.problem = self.engine.output_error().map(|e| format!("Sound output: {e}"));
         self.audio_trouble = trouble_words(self.engine.output_failure());
+
         if racks.is_none() {
             self.racks.forget();
         }
         self.engine.set_metronome(self.metronome);
         self.engine.hear_through_the_chains(self.hear_through_chain);
         self.engine.seek(self.playhead);
+
         if self.midi_keys.is_some() {
             self.midi_keys = loupe_engine::MidiKeys::open(self.engine.key_sender(), &self.midi_chosen).ok();
         }
@@ -160,12 +164,15 @@ impl App {
         self.input_names = loupe_engine::input_devices();
         self.listen_if_armed();
         let new_rate = self.engine.rate();
+
         if new_rate == old_rate {
             self.engine.set_project(&self.project);
+
             if let Some(racks) = racks {
                 self.racks.keep(racks);
             }
             self.hand_racks_over();
+
             return Task::none();
         }
         drop(racks);
@@ -192,6 +199,7 @@ impl App {
             Ok(opened) => opened,
             Err(why) => {
                 self.problem = Some(format!("Could not move the song to the new sample rate: {why}"));
+
                 return;
             }
         };

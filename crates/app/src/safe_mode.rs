@@ -84,6 +84,7 @@ pub fn shift_held() -> bool {
     let Ok(xlib) = Xlib::open() else { return false };
     unsafe {
         let display = (xlib.XOpenDisplay)(std::ptr::null());
+
         if display.is_null() {
             return false;
         }

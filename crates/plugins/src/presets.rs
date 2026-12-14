@@ -27,6 +27,7 @@ pub fn safe(name: &str) -> String {
     let kept: String =
         name.trim().trim_end_matches('.').chars().filter(|c| !NOT_IN_FILE_NAMES.contains(c) && !c.is_control()).collect();
     let kept = kept.trim().to_string();
+
     if KEPT_BY_WINDOWS.iter().any(|taken| kept.eq_ignore_ascii_case(taken)) {
         return format!("{kept} preset");
     }
@@ -53,6 +54,7 @@ pub fn list(folder: &Path) -> Vec<String> {
 
 pub fn save(folder: &Path, name: &str, state: &[u8]) -> Result<String, String> {
     let name = safe(name);
+
     if name.is_empty() {
         return Err("give the preset a name first".into());
     }
@@ -68,6 +70,7 @@ pub fn load(folder: &Path, name: &str) -> Result<Vec<u8>, String> {
 
 pub fn remove(folder: &Path, name: &str) -> Result<(), String> {
     let named = safe(name);
+
     if named.is_empty() {
         return Err("that is not a preset".into());
     }

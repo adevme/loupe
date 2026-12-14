@@ -100,6 +100,7 @@ impl canvas::Program<Change> for Loudness<'_> {
         let editor = self.editor;
         let look = editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -112,6 +113,7 @@ impl canvas::Program<Change> for Loudness<'_> {
         let target = editor.knobs.values[0];
         frame.with_save(|frame| {
             frame.translate(Vector::new(INSET, 0.0));
+
             for mark in MARKS {
                 let y = y_of(mark);
                 guide(frame, Point::new(0.0, y), graph_w, look.grid);
@@ -124,6 +126,7 @@ impl canvas::Program<Change> for Loudness<'_> {
             let step = graph_w / (editor.moments.len().max(2) - 1) as f32;
             let mut run: Vec<Point> = Vec::new();
             let mut runs: Vec<Vec<Point>> = Vec::new();
+
             for (i, moment) in editor.moments.iter().enumerate() {
                 if unwritten(moment) || moment.input <= SILENT_LUFS + 0.5 {
                     if !run.is_empty() {
@@ -133,14 +136,17 @@ impl canvas::Program<Change> for Loudness<'_> {
                 }
                 run.push(Point::new(i as f32 * step, y_of(moment.input)));
             }
+
             if !run.is_empty() {
                 runs.push(run);
             }
+
             for run in &runs {
                 fill_under(frame, run, bottom, fade(look.accent, 0.32), fade(look.accent, 0.02));
             }
             let mut line: Vec<Point> = Vec::new();
             let mut lines: Vec<Vec<Point>> = Vec::new();
+
             for (i, moment) in editor.moments.iter().enumerate() {
                 if unwritten(moment) || moment.output <= SILENT_LUFS + 0.5 {
                     if !line.is_empty() {
@@ -150,9 +156,11 @@ impl canvas::Program<Change> for Loudness<'_> {
                 }
                 line.push(Point::new(i as f32 * step, y_of(moment.output)));
             }
+
             if !line.is_empty() {
                 lines.push(line);
             }
+
             for line in &lines {
                 let path = polyline(line);
                 frame.stroke(&path, Stroke::default().with_color(fade(look.text, 0.12)).with_width(5.0));

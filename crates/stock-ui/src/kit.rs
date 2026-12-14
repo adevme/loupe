@@ -93,9 +93,11 @@ pub fn put_text_in(frame: &mut Frame, content: &str, at: Point, size: f32, color
 pub fn arc(centre: Point, radius: f32, from: f32, to: f32) -> Path {
     Path::new(|b| {
         let steps = ((ARC_STEPS as f32 * (to - from).abs() / SWEEP).ceil() as usize).max(1);
+
         for step in 0..=steps {
             let angle = from + (to - from) * step as f32 / steps as f32;
             let at = Point::new(centre.x + radius * angle.cos(), centre.y + radius * angle.sin());
+
             if step == 0 {
                 b.move_to(at);
             } else {
@@ -151,6 +153,7 @@ pub fn draw_cap(frame: &mut Frame, centre: Point, radius: f32, angle: f32, lit: 
     frame.fill(&Path::circle(centre, radius + 1.0), Color::from_rgb(0.035, 0.037, 0.043));
     let glow = if lit { 0.03 } else { 0.0 };
     let steps = 9;
+
     for step in 0..steps {
         let t = step as f32 / (steps - 1) as f32;
         let r = radius * (1.0 - 0.82 * t);
@@ -160,8 +163,10 @@ pub fn draw_cap(frame: &mut Frame, centre: Point, radius: f32, angle: f32, lit: 
     }
     let edge = Path::circle(centre, radius - 0.6);
     frame.stroke(&edge, Stroke { style: canvas::Style::Gradient(vertical(Point::new(centre.x, centre.y - radius), Point::new(centre.x, centre.y + radius), Color::from_rgba(1.0, 1.0, 1.0, 0.2), Color::from_rgba(1.0, 1.0, 1.0, 0.0)).into()), ..Stroke::default().with_width(1.0) });
+
     if radius >= 14.0 {
         let grips = 28;
+
         for grip in 0..grips {
             let a = angle + grip as f32 / grips as f32 * 2.0 * PI;
             let from = Point::new(centre.x + (radius - 3.2) * a.cos(), centre.y + (radius - 3.2) * a.sin());
@@ -209,9 +214,11 @@ impl<M> canvas::Program<M> for Dial<M> {
                 let Some(p) = cursor.position_in(bounds) else {
                     return (Ignored, None);
                 };
+
                 if turning.last_press.is_some_and(|at| at.elapsed() < DOUBLE_CLICK) {
                     turning.last_press = None;
                     turning.from = None;
+
                     return (Captured, Some((self.change)(self.index, param.default)));
                 }
                 turning.last_press = Some(Instant::now());
@@ -268,6 +275,7 @@ impl<M> canvas::Program<M> for Dial<M> {
         if size != KnobSize::Mini {
             let ticks = if size == KnobSize::Hero { 21 } else { 11 };
             let (inner, outer) = if size == KnobSize::Hero { (ring + 5.0, ring + 8.5) } else { (ring + 4.0, ring + 6.5) };
+
             for tick in 0..ticks {
                 let share = tick as f32 / (ticks - 1) as f32;
                 let a = self.angle(share);
@@ -284,6 +292,7 @@ impl<M> canvas::Program<M> for Dial<M> {
         frame.stroke(&arc(centre, ring, START, START + SWEEP), round(Color::from_rgba(0.0, 0.0, 0.0, 0.62), track + 1.5));
         frame.stroke(&arc(centre, ring, START, START + SWEEP), round(fade(look.text, 0.06), track));
         let (from, to) = (self.angle(zero.min(position)), self.angle(zero.max(position)));
+
         if to - from > 0.001 {
             let value_arc = arc(centre, ring, from, to);
             frame.stroke(&value_arc, round(fade(accent, if dragging { 0.22 } else { 0.13 }), track + 6.0));
@@ -309,18 +318,21 @@ impl<M> canvas::Program<M> for Dial<M> {
             KnobSize::Mini => {
                 let x = centre.x + ring + 8.0;
                 put_text_in(&mut frame, &label, Point::new(x, centre.y - 1.0), 9.0, label_colour, (0.0, 1.0), SEMIBOLD);
+
                 if self.show_value {
                     put_text_in(&mut frame, &reading, Point::new(x, centre.y + 1.0), 11.5, value_colour, (0.0, 0.0), MEDIUM);
                 }
             }
             KnobSize::Hero => {
                 put_text_in(&mut frame, &label, Point::new(width / 2.0, 0.0), 10.5, label_colour, (0.5, 0.0), SEMIBOLD);
+
                 if self.show_value {
                     put_text_in(&mut frame, &reading, Point::new(width / 2.0, bounds.height - 1.0), 13.5, value_colour, (0.5, 1.0), MEDIUM);
                 }
             }
             KnobSize::Regular => {
                 put_text_in(&mut frame, &label, Point::new(width / 2.0, 0.0), LABEL_SIZE, label_colour, (0.5, 0.0), SEMIBOLD);
+
                 if self.show_value {
                     put_text_in(&mut frame, &reading, Point::new(width / 2.0, bounds.height - 1.0), 11.5, value_colour, (0.5, 1.0), MEDIUM);
                 }
@@ -380,6 +392,7 @@ impl<'v, M: 'v> Panel<'v, M> {
 
     pub fn sized(&self, index: usize, size: KnobSize, label: Option<&'static str>, show_value: bool) -> Part<'v, M> {
         let mut param = self.params[index];
+
         if let Some(label) = label {
             param.name = label;
         }
@@ -459,6 +472,7 @@ pub fn push<'a, M: Clone + 'a>(look: Look, label: impl Into<String>, message: Op
         .padding([7, 13])
         .style(move |_, status| {
             let mut style = key_style(look, false, matches!(status, button::Status::Hovered | button::Status::Pressed));
+
             if matches!(status, button::Status::Disabled) {
                 style.text_color = look.text_faint;
             }
@@ -544,6 +558,7 @@ pub fn segments<'a, M: Clone + 'a>(look: Look, options: Vec<(String, M, bool)>) 
             .style(move |_, status| {
                 let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
                 let mut style = key_style(look, chosen, hovered);
+
                 if chosen {
                     style.background = Some(Color::from_rgba(0.0, 0.0, 0.0, 0.42).into());
                     style.text_color = look.accent;
@@ -600,11 +615,14 @@ pub fn deck_line<'a, M: 'a>(look: Look, parts: Vec<Part<'a, M>>, room: f32) -> E
     let natural: f32 = parts.iter().map(|part| part.width).sum::<f32>() + SECTION_GAP * parts.len().saturating_sub(1) as f32;
     let count = parts.len();
     let tall = parts.iter().map(|part| part.height).fold(0.0, f32::max);
+
     if natural <= room {
         let mut line = row![].align_y(Alignment::Center);
+
         for (at, part) in parts.into_iter().enumerate() {
             let share = (part.width.max(40.0) + SECTION_GAP) as u16;
             line = line.push(container(part.element).center_x(Length::FillPortion(share)).height(Length::Fill));
+
             if at + 1 < count {
                 line = line.push(divider(look, 64.0));
             }
@@ -612,8 +630,10 @@ pub fn deck_line<'a, M: 'a>(look: Look, parts: Vec<Part<'a, M>>, room: f32) -> E
         line.width(Length::Fill).height(tall).into()
     } else {
         let mut line = row![].spacing(SECTION_GAP / 2.0).align_y(Alignment::Center).height(tall);
+
         for (at, part) in parts.into_iter().enumerate() {
             line = line.push(container(part.element).width(part.width).height(Length::Fill));
+
             if at + 1 < count {
                 line = line.push(divider(look, 64.0));
             }
@@ -709,6 +729,7 @@ pub fn shell<'a, M: 'a>(
     iced::widget::responsive(move |size| {
         let compact = size.height < COMPACT_BELOW;
         let mut lines = lines(compact);
+
         if compact && lines.len() > 1 {
             lines = vec![lines.into_iter().flatten().collect()];
         }
@@ -778,11 +799,13 @@ pub fn fill_under(frame: &mut Frame, points: &[Point], base: f32, near_colour: C
         return;
     }
     let far = points.iter().map(|p| p.y).fold(base, |far, y| if (y - base).abs() > (far - base).abs() { y } else { far });
+
     if (far - base).abs() < 0.5 {
         return;
     }
     let shape = Path::new(|b| {
         b.move_to(Point::new(points[0].x, base));
+
         for point in points {
             b.line_to(*point);
         }
@@ -796,6 +819,7 @@ pub fn polyline(points: &[Point]) -> Path {
     Path::new(|b| {
         if let Some(first) = points.first() {
             b.move_to(*first);
+
             for point in &points[1..] {
                 b.line_to(*point);
             }
@@ -823,12 +847,14 @@ pub fn draw_readouts(frame: &mut Frame, size: Size, look: &Look, main: &Reading,
     put_text_in(frame, &main.value, Point::new(middle, 31.0), 32.0, main.colour, (0.5, 0.0), MEDIUM);
     put_text_in(frame, main.unit, Point::new(middle, 70.0), 10.0, look.text_faint, (0.5, 0.0), SEMIBOLD);
     let mut y = 92.0;
+
     if let Some((share, colour)) = bar {
         let inset = 16.0;
         let length = (size.width - inset * 2.0).max(1.0);
         let groove = Path::rounded_rectangle(Point::new(inset, y), Size::new(length, 4.0), 2.0.into());
         frame.fill(&groove, Color::from_rgba(0.0, 0.0, 0.0, 0.5));
         let filled = share.clamp(0.0, 1.0) * length;
+
         if filled >= 1.0 {
             let lit = Path::rounded_rectangle(Point::new(inset, y), Size::new(filled.max(4.0), 4.0), 2.0.into());
             frame.fill(&Path::rounded_rectangle(Point::new(inset, y - 2.0), Size::new(filled.max(4.0), 8.0), 4.0.into()), fade(colour, 0.15));
@@ -840,6 +866,7 @@ pub fn draw_readouts(frame: &mut Frame, size: Size, look: &Look, main: &Reading,
     }
     let stacked = size.width < 180.0;
     let row_height = if stacked { 48.0 } else { 36.0 };
+
     for reading in rest {
         if y + row_height - 4.0 > size.height {
             break;
@@ -847,6 +874,7 @@ pub fn draw_readouts(frame: &mut Frame, size: Size, look: &Look, main: &Reading,
         guide(frame, Point::new(14.0, y), size.width - 28.0, fade(look.text, 0.05));
         put_text_in(frame, &reading.label.to_uppercase(), Point::new(16.0, y + 10.0), 9.0, look.text_faint, (0.0, 0.0), SEMIBOLD);
         let value = if reading.unit.is_empty() { reading.value.clone() } else { format!("{} {}", reading.value, reading.unit) };
+
         if stacked {
             put_text_in(frame, &value, Point::new(16.0, y + 23.0), 15.0, reading.colour, (0.0, 0.0), MEDIUM);
         } else {

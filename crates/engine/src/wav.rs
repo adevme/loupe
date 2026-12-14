@@ -36,6 +36,7 @@ pub fn float_header(channels: u16, rate: u32, frames: u32) -> Vec<u8> {
 pub fn write_frames(path: &Path, frames: &[[f32; 2]], rate: u32) -> io::Result<()> {
     let mut out = io::BufWriter::new(fs::File::create(path)?);
     out.write_all(&float_header(2, rate, frames.len() as u32))?;
+
     for frame in frames {
         out.write_all(&frame[0].to_le_bytes())?;
         out.write_all(&frame[1].to_le_bytes())?;
@@ -80,16 +81,19 @@ fn long(bytes: &[u8], at: usize) -> u32 {
 pub fn repair(path: &Path) -> io::Result<bool> {
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     let mut head = [0u8; HEADER_BYTES as usize];
+
     if file.read_exact(&mut head).is_err() {
         return Ok(false);
     }
     let ours = &head[0..4] == b"RIFF" && &head[8..16] == b"WAVEfmt " && word(&head, 20) == IEEE_FLOAT && &head[38..42] == b"fact" && &head[50..54] == b"data";
     let channels = word(&head, 22);
+
     if !ours || channels == 0 {
         return Ok(false);
     }
     let block = channels as u64 * BYTES_PER_SAMPLE as u64;
     let frames = (file.metadata()?.len().saturating_sub(HEADER_BYTES as u64) / block).min(most_frames(channels));
+
     if long(&head, 54) as u64 == frames * block && long(&head, 46) as u64 == frames {
         return Ok(false);
     }
@@ -121,6 +125,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         let take = folder.join("Vocal (take 1).wav");
         let mut bytes = float_header(1, 48_000, 0);
+
         for i in 0..1000u32 {
             bytes.extend_from_slice(&(i as f32 / 1000.0).to_le_bytes());
         }
@@ -142,6 +147,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         let take = folder.join("Keys (take 1).wav");
         let mut bytes = float_header(2, 44_100, 0);
+
         for i in 0..1001u32 {
             bytes.extend_from_slice(&(i as f32).to_le_bytes());
         }

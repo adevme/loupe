@@ -15,8 +15,10 @@ pub fn number_in(text: &str) -> Option<f64> {
 
 pub fn find_value(steps: u32, wanted: &str, mut say: impl FnMut(f64) -> Option<String>) -> Option<f64> {
     let wanted = wanted.trim();
+
     if steps > 0 && steps <= MOST_STEPS {
         let named = (0..=steps).map(|step| step as f64 / steps as f64).find(|value| say(*value).is_some_and(|text| text.trim().eq_ignore_ascii_case(wanted)));
+
         if named.is_some() {
             return named;
         }
@@ -32,12 +34,14 @@ pub fn find_value(steps: u32, wanted: &str, mut say: impl FnMut(f64) -> Option<S
         (Some(_), None) => false,
         (None, None) => return None,
     };
+
     for _ in 0..HALVINGS {
         let middle = (low + high) / 2.0;
         let below = match read(middle) {
             Some(found) => (found < target) == rising,
             None => rising,
         };
+
         if below {
             low = middle;
         } else {

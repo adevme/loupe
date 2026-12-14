@@ -56,6 +56,7 @@ impl canvas::Program<Message> for Knob<'_> {
                 };
                 let pressed_again = state.last_press.is_some_and(|at| at.elapsed() < DOUBLE_CLICK);
                 state.last_press = Some(Instant::now());
+
                 if pressed_again {
                     return (Captured, Some((self.on_turn)(self.resting)));
                 }
@@ -88,11 +89,13 @@ impl canvas::Program<Message> for Knob<'_> {
                 if !cursor.is_over(bounds) {
                     return (Ignored, None);
                 }
+
                 if state.pull.is_some() {
                     return (Captured, None);
                 }
                 let pace = if state.modifiers.shift() { FINE } else { 1.0 };
                 let value = wheeled(self.value, delta, self.step * pace, self.lowest, self.highest);
+
                 if value == self.value {
                     return (Captured, None);
                 }
@@ -196,6 +199,7 @@ mod tests {
         let mut pull = EndlessDrag::start(Point::new(0.0, 0.0), false, scale);
         let mut grab = from;
         let mut seen = vec![];
+
         for up in risen {
             if let Some(travel_up) = pull.moved(Point::new(0.0, -up / scale), pace) {
                 seen.push(turned(&mut grab, travel_up, lowest, highest));
@@ -238,6 +242,7 @@ mod tests {
         assert_eq!(seen.len(), 40);
         assert_eq!(seen.last(), Some(&125.0));
         let mut before = 0.0;
+
         for value in seen {
             assert!(value > before, "{value} did not climb past {before}");
             assert!(value - before <= 10.0 * rate(0.0, 125.0) + 1e-4, "{value} jumped from {before}");

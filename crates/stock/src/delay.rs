@@ -202,6 +202,7 @@ impl Effect for Delay {
     fn prepare(&mut self, rate: f32) {
         self.rate = rate;
         self.line = vec![[0.0; 2]; (LONGEST_SECONDS * rate).ceil() as usize + (WOBBLE_MS * 0.001 * rate) as usize + SPARE_FRAMES];
+
         for smoothed in self.smoothers() {
             smoothed.prepare(rate);
         }
@@ -209,6 +210,7 @@ impl Effect for Delay {
         self.duck_release = decay_per_sample(DUCK_RELEASE_MS, rate);
         self.read_knobs();
         self.values.take_change();
+
         for smoothed in self.smoothers() {
             smoothed.snap();
         }
@@ -220,6 +222,7 @@ impl Effect for Delay {
         self.write = 0;
         self.duck_level = 0.0;
         self.turn = 0.0;
+
         for filter in &mut self.filters {
             filter.reset();
         }
@@ -230,14 +233,17 @@ impl Effect for Delay {
             self.read_knobs();
         }
         let length = self.line.len();
+
         for frame in audio.iter_mut() {
             self.turn += self.turn_step;
+
             if self.turn > std::f32::consts::TAU {
                 self.turn -= std::f32::consts::TAU;
             }
             let (sin, cos) = self.turn.sin_cos();
             let swing = [self.wobble * (1.0 + sin) * 0.5, self.wobble * (1.0 + cos) * 0.5];
             let mut echo = [0.0f32; 2];
+
             for side in 0..2 {
                 let back = self.times[side].next() + swing[side];
                 let heard = self.read(side, back);
@@ -270,6 +276,7 @@ impl Effect for Delay {
             frame[0] = frame[0] * (1.0 - mix) + wet[0] * mix;
             frame[1] = frame[1] * (1.0 - mix) + wet[1] * mix;
         }
+
         for filter in &mut self.filters {
             filter.settle();
         }
@@ -374,6 +381,7 @@ mod tests {
     #[test]
     fn the_wildest_settings_never_run_away() {
         let mut delay = Delay::new();
+
         for (id, value) in [("sync", 0.0), ("time_left", 10.0), ("feedback", 98.0), ("mix", 100.0), ("drive", 100.0), ("wobble", 100.0), ("wobble_rate", 10.0), ("cross", 50.0)] {
             delay.set_by_id(id, value);
         }

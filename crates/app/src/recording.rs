@@ -30,6 +30,7 @@ impl App {
         let armed: Vec<&loupe_engine::Track> = self.project.tracks.iter().filter(|track| self.armed.contains(&track.id)).collect();
         let tracks: Vec<TrackId> = armed.iter().filter(|track| !track.records_notes).map(|track| track.id).collect();
         let note_tracks: Vec<TrackId> = armed.iter().filter(|track| track.records_notes).map(|track| track.id).collect();
+
         if tracks.is_empty() && note_tracks.is_empty() {
             self.notice = Some("Arm a track to record: the dot beside M.".into());
             return Task::none();
@@ -39,36 +40,45 @@ impl App {
             (true, Some(range)) => Some(range),
             (true, None) => {
                 self.notice = Some("Punch is on: mark the part to redo on the ruler first.".into());
+
                 return Task::none();
             }
         };
         let mut tracks: Vec<(TrackId, usize)> = tracks.into_iter().map(|track| (track, 0)).collect();
+
         if !tracks.is_empty() {
             let Some(input) = &self.input else {
                 self.notice = Some("The recording input is not open. Check Settings > Recording.".into());
+
                 return Task::none();
             };
             let Some(folder) = self.path.as_deref().and_then(Path::parent).map(|project| project.join(TAKES_FOLDER)) else {
                 let asked = self.save_as();
                 self.entry_problem = Some("Save the project first. Takes are kept in its Audio folder.".into());
+
                 return asked;
             };
             let inputs = input.inputs();
             let recorded: Vec<&loupe_engine::Track> = tracks.iter().filter_map(|(id, _)| self.project.track(*id)).collect();
+
             if let Some(track) = recorded.iter().find(|track| !track.input.fits(inputs)) {
                 let has = if inputs == 1 { "1 input".to_string() } else { format!("{inputs} inputs") };
                 self.problem = Some(format!("{} records from {}, but the recording input has {has}. Right click the track to choose another.", track.name, track.input.name()));
+
                 return Task::none();
             }
             let (files, file_for) = take_files(&folder, &recorded);
+
             for ((_, file_at), at) in tracks.iter_mut().zip(file_for) {
                 *file_at = at;
             }
+
             if let Err(why) = input.begin_takes(&files) {
                 self.problem = Some(format!("Could not start recording: {why}"));
                 return Task::none();
             }
         }
+
         if !note_tracks.is_empty() {
             self.engine.taped_keys();
             self.engine.tape_keys(true);
@@ -78,6 +88,7 @@ impl App {
         let looping = self.loop_range.filter(|(from, to)| punch.is_none() && to > from && (!self.playing || (*from..*to).contains(&self.playhead)));
         self.engine.set_endless(looping.is_none());
         let counted_in = !self.playing && self.count_in_bars > 0 && punch.is_none();
+
         if !self.playing {
             match (punch, self.loop_range) {
                 (Some((from, _)), _) => {
@@ -87,6 +98,7 @@ impl App {
                 (None, Some((from, _))) => self.seek(from),
                 (None, None) => {}
             }
+
             if counted_in {
                 self.engine.count_in(bar_frames(self.project.bpm, self.project.rate) * self.count_in_bars as Frames);
             }
@@ -106,13 +118,16 @@ impl App {
         let looping = self.recording.as_ref().and_then(|recording| recording.looping);
         let again = self.recording.is_some();
         let mut tasks = Vec::new();
+
         if again {
             self.drop_cut_pass = looping.is_some();
             tasks.push(self.finish_recording());
         }
+
         if let Some((from, _)) = looping {
             self.seek(from);
         }
+
         if !self.punch {
             let sung_over: Vec<TrackId> = self.project.tracks.iter().filter(|track| self.armed.contains(&track.id) && !track.records_notes).map(|track| track.id).collect();
             self.engine.keep_quiet_while_recording(&sung_over, &self.project);
@@ -120,6 +135,7 @@ impl App {
         let count_in_bars = std::mem::replace(&mut self.count_in_bars, 0);
         tasks.push(self.toggle_recording());
         self.count_in_bars = count_in_bars;
+
         if again && self.recording.is_some() {
             self.note_retake();
         }
@@ -154,6 +170,7 @@ impl App {
         let mut recording = recording;
         recording.taped.extend(self.engine.taped_keys());
         self.place_notes(&recording, stopped_at);
+
         if recording.tracks.is_empty() {
             return Task::none();
         }
@@ -165,6 +182,7 @@ impl App {
             Ok(takes) => takes,
             Err(why) => {
                 self.problem = Some(format!("Could not keep the take: {why}"));
+
                 return Task::none();
             }
         };
@@ -174,6 +192,7 @@ impl App {
                 let _ = std::fs::remove_file(&take.path);
             }
             self.notice = Some("Nothing was recorded.".into());
+
             return Task::none();
         };
         let warning = (lost > 0).then(|| {
@@ -242,13 +261,16 @@ impl App {
             Ok(sources) => sources,
             Err(why) => {
                 self.problem = Some(format!("Could not read the take: {why}"));
+
                 return;
             }
         };
+
         if let Some(passes) = passes {
             self.place_passes(passes, sources);
             return;
         }
+
         if let Some((from, to)) = punch {
             self.place_punched(start, from, to, sources);
             return;
@@ -257,11 +279,13 @@ impl App {
         let Some(whole) = sources.first().map(|(_, source)| source.frames.len() as Frames) else {
             return;
         };
+
         if cut >= whole {
             return;
         }
         let start = (start + cut as i64) as Frames;
         let mut loose = Vec::new();
+
         for (track, source) in sources {
             if source.frames.get(cut as usize..).is_some() {
                 loose.push((track, source));
@@ -275,6 +299,7 @@ impl App {
                     continue;
                 }
                 let clip = crate::takes::lay_take(project, track, source, start, whole - cut, &[cut as i64], 0)?;
+
                 if recording_now.contains(&track) {
                     let lane = match project.clip(clip).and_then(|found| found.lane) {
                         Some(lane) => lane,
@@ -286,6 +311,7 @@ impl App {
             }
             Ok(Outcome::Done)
         });
+
         if !placed.is_empty() {
             self.choose(placed);
         }
@@ -295,8 +321,10 @@ impl App {
 fn take_files(folder: &Path, recorded: &[&loupe_engine::Track]) -> (Vec<(PathBuf, InputChannels)>, Vec<usize>) {
     let mut files: Vec<(PathBuf, InputChannels, bool)> = Vec::new();
     let mut file_for = Vec::new();
+
     for track in recorded {
         let shareable = !track.print_takes;
+
         if let Some(at) = files.iter().position(|(_, input, open)| shareable && *open && *input == track.input) {
             file_for.push(at);
             continue;
@@ -319,15 +347,18 @@ fn unused_take(folder: &Path, name: &str, taken: &[(PathBuf, InputChannels, bool
 pub fn notes_from_keys(taped: &[TapedKey], track: TrackId, stopped_at: Frames) -> Vec<Note> {
     let mut held: Vec<(u8, Frames, f32)> = Vec::new();
     let mut notes = Vec::new();
+
     for key in taped.iter().filter(|key| key.track == track) {
         if let Some(at) = held.iter().position(|(held_key, _, _)| *held_key == key.key) {
             let (_, start, velocity) = held.remove(at);
             notes.push(Note { key: key.key, start, len: key.at.saturating_sub(start).max(1), velocity });
         }
+
         if key.velocity > 0.0 {
             held.push((key.key, key.at, key.velocity));
         }
     }
+
     for (key, start, velocity) in held {
         notes.push(Note { key, start, len: stopped_at.saturating_sub(start).max(1), velocity });
     }
@@ -340,6 +371,7 @@ impl App {
         let bar = bar_frames(self.project.bpm, self.project.rate).max(1);
         let mut made = Vec::new();
         let mut clips = Vec::new();
+
         for track in &recording.note_tracks {
             let notes = notes_from_keys(&recording.taped, *track, stopped_at);
             let (Some(first), Some(last)) = (notes.iter().map(|note| note.start).min(), notes.iter().map(Note::end).max()) else {
@@ -351,10 +383,12 @@ impl App {
             let name = self.project.track(*track).map_or("Notes".to_string(), |found| found.name.clone());
             clips.push(Command::AddNotesClip { track: *track, name, start, len: (end - start).max(bar), notes: shifted });
         }
+
         if clips.is_empty() {
             if recording.tracks.is_empty() {
                 self.notice = Some("Nothing was played.".into());
             }
+
             return;
         }
         self.transact(None, |project| {
@@ -775,6 +809,7 @@ pub fn loop_takes(start: i64, from: Frames, to: Frames, frames: u64, rate: u32) 
     let recorded = (frames + pad) as i64;
     let shortest = (rate / 4) as i64;
     let offsets: Vec<i64> = (0..).map(|pass| first + pass * len as i64).take_while(|at| *at < recorded - shortest).collect();
+
     if offsets.len() < 2 {
         return None;
     }
@@ -807,6 +842,7 @@ impl App {
             }
             Ok(Outcome::Done)
         });
+
         if !placed.is_empty() {
             self.choose(placed);
             self.notice = Some(format!("{count} takes. Click the takes badge on the clip to open them, then swipe a lane to pick the best parts."));
@@ -828,6 +864,7 @@ impl App {
         };
         let Some((begin, offset, len)) = punched_span(start, frames, from, to) else {
             self.notice = Some("Nothing was recorded inside the punch range.".into());
+
             return;
         };
         let fade = crate::takes::short_fade(self.project.rate);
@@ -848,6 +885,7 @@ impl App {
             }
             Ok(Outcome::Done)
         });
+
         if !placed.is_empty() {
             self.choose(placed);
         }

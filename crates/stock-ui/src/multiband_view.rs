@@ -91,6 +91,7 @@ impl canvas::Program<Change> for Bands<'_> {
         let editor = self.editor;
         let look = editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -100,6 +101,7 @@ impl canvas::Program<Change> for Bands<'_> {
         let soloed = values[15].round() as usize;
         let bottom = size.height - INSET - 20.0;
         let trace_h = (bottom - TRACE_TOP).max(1.0);
+
         for band in 0..MULTIBAND_BANDS {
             let (left, right) = (edges[band], edges[band + 1]);
             let colour = editor.colour(band);
@@ -129,6 +131,7 @@ impl canvas::Program<Change> for Bands<'_> {
             fill_under(&mut frame, &points, TRACE_TOP, fade(colour, if lit { 0.3 } else { 0.08 }), fade(colour, 0.02));
             frame.stroke(&polyline(&points), Stroke::default().with_color(if lit { colour } else { fade(colour, 0.3) }).with_width(1.8));
         }
+
         for (index, hz) in [values[0], values[1]].into_iter().enumerate() {
             let x = edges[index + 1].round();
             frame.fill_rectangle(Point::new(x - 1.0, 0.0), Size::new(3.0, size.height), Color::from_rgba(0.0, 0.0, 0.0, 0.35));

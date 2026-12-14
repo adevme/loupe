@@ -81,6 +81,7 @@ impl Normalise {
 
     pub fn from_key(text: &str) -> Option<Self> {
         let text = text.trim();
+
         if text == "off" {
             return Some(Normalise::Off);
         }
@@ -97,6 +98,7 @@ impl Normalise {
         if self == Normalise::Off {
             return Gain::unchanged(None);
         }
+
         if levels.true_peak <= SILENT_LUFS {
             return Gain::unchanged(Some("Not normalised: the export is silent."));
         }
@@ -112,6 +114,7 @@ impl Normalise {
                 }
                 let wanted = target - levels.loudness;
                 let room = TRUE_PEAK_CEILING - levels.true_peak;
+
                 if wanted <= room {
                     let note = format!("Normalised to {target} LUFS ({}), true peak {:.1} dBTP.", signed(wanted), levels.true_peak + wanted);
                     Gain { decibels: wanted, note: Some(note) }
@@ -154,8 +157,10 @@ impl Stage {
 
 pub(crate) fn render_units(project: &Project) -> f32 {
     let mut units = 1.0 + PLUGIN_SLOT_UNITS * project.master_fx.len() as f32;
+
     for track in &project.tracks {
         units += 1.0 + PLUGIN_SLOT_UNITS * track.fx.len() as f32;
+
         for clip in &track.clips {
             units += PLUGIN_SLOT_UNITS * clip.fx.len() as f32;
         }
@@ -166,6 +171,7 @@ pub(crate) fn render_units(project: &Project) -> f32 {
 pub(crate) fn stages_of(project: &Project, plan: &ExportPlan, span: Frames, stems: &[&Track], held_in_memory: bool) -> Vec<Stage> {
     let encoding = plan.format.nanoseconds_a_frame();
     let mut stages = Vec::with_capacity(2 + stems.len());
+
     if plan.normalise == Normalise::Off {
         stages.push(Stage { what: "render and encode", frames: span, render_units: render_units(project), other_nanoseconds_a_frame: encoding });
     } else {
@@ -179,6 +185,7 @@ pub(crate) fn stages_of(project: &Project, plan: &ExportPlan, span: Frames, stem
         let reading = if held_in_memory { 0.0 } else { READING_BACK_NANOSECONDS_A_FRAME };
         stages.push(Stage { what: "encode the mix", frames: span, render_units: 0.0, other_nanoseconds_a_frame: reading + encoding });
     }
+
     if !stems.is_empty() {
         stages.push(Stage {
             what: "render the stems",
@@ -269,6 +276,7 @@ impl Timing {
         out.push_str("Loupe export timing\n\n");
         out.push_str(&format!("project    {} tracks, {clips} clips, {plugins} plugins\n", project.tracks.len()));
         out.push_str(&format!("plugins    {} running, {} held back\n", self.spending.running, self.spending.held_back));
+
         if self.spending.waves > 0 {
             out.push_str(&format!(
                 "waves      {} of {:.1} tracks on average, up to {} at once\n",
@@ -279,6 +287,7 @@ impl Timing {
         }
         out.push_str(&format!("frames     {frames} at {rate} Hz\n"));
         out.push_str(&format!("whole      {:>10.3} s  {:>8.2} us a frame\n\n", whole.as_secs_f64(), microseconds_a_frame(whole, frames)));
+
         for (what, taken) in counted {
             let share = if whole.as_secs_f64() > 0.0 { taken.as_secs_f64() / whole.as_secs_f64() * 100.0 } else { 0.0 };
             out.push_str(&format!(
@@ -295,6 +304,7 @@ impl Timing {
             elsewhere.as_secs_f64(),
             microseconds_a_frame(elsewhere, frames)
         ));
+
         for (at, ran) in self.ran.iter().enumerate() {
             out.push_str(&format!(
                 "{:<2} {:<20} {:>10} frames  {:>10.3} s  {:>8.2} us a frame\n",
@@ -384,9 +394,11 @@ impl<'a> Pacer<'a> {
 
     fn left(&self) -> f64 {
         let mut left = 0.0;
+
         if let Some(stage) = self.stages.get(self.at) {
             left += stage.nanoseconds(stage.frames.saturating_sub(self.done), self.nanoseconds_a_unit, self.other_pace);
         }
+
         for stage in self.stages.iter().skip(self.at + 1) {
             left += stage.nanoseconds(stage.frames, self.nanoseconds_a_unit, self.other_pace);
         }
@@ -411,15 +423,18 @@ impl<'a> Pacer<'a> {
 
     fn time_the_stage(&mut self) {
         let Some(stage) = self.stages.get(self.at) else { return };
+
         if !self.stage_timed() {
             return;
         }
         let done = self.done as f64;
         let figured = done * stage.other_nanoseconds_a_frame;
         let apart_from_the_render = self.into_the_stage().as_nanos() as f64 - self.rendering;
+
         if figured > 0.0 && apart_from_the_render > 0.0 {
             self.other_pace = apart_from_the_render / figured;
         }
+
         if stage.render_units > 0.0 && self.rendering > 0.0 {
             self.nanoseconds_a_unit = self.rendering / (done * stage.render_units as f64);
         }
@@ -447,6 +462,7 @@ impl<'a> Pacer<'a> {
 
     pub fn finished_a_stage(&mut self) {
         let taken = self.into_the_stage();
+
         if self.timing.wanted {
             let what = self.stages.get(self.at).map_or("the rest", |stage| stage.what);
             self.timing.ran.push(Ran { what, frames: self.done, taken });
@@ -481,6 +497,7 @@ fn export_timed_by(
     clock: &dyn Fn() -> Instant,
 ) -> Result<Option<String>, String> {
     let (from, to) = plan.range.unwrap_or((0, project.length()));
+
     if to <= from {
         return Err("there is nothing to export".into());
     }
@@ -528,6 +545,7 @@ fn export_timed_by(
         pacer.finished_a_stage();
     }
     let mut notes: Vec<String> = gain.note.into_iter().collect();
+
     if pacer.timing_wanted() {
         if let Some(racks) = chains.as_deref() {
             pacer.saw_the_plugins(racks.plugin_spending());
@@ -541,6 +559,7 @@ fn export_timed_by(
         }
     }
     let written_rate = Format::mp3_rate(project.rate);
+
     if plan.format == Format::Mp3Cbr320 && written_rate != project.rate {
         notes.push(format!("MP3 stops at 48 kHz, so it was written at {written_rate} Hz."));
     }
@@ -586,6 +605,7 @@ pub fn render_stems_through(
         return Err("there is nothing to write".into());
     }
     let stems: Vec<&Track> = project.tracks.iter().filter(|track| !track.muted).collect();
+
     if stems.is_empty() {
         return Err("every track is muted, so there is nothing to write".into());
     }
@@ -617,6 +637,7 @@ fn unused_name(wanted: &str, used: &mut Vec<String>) -> String {
     let base = if safe.is_empty() { "Track".to_string() } else { safe };
     let mut name = base.clone();
     let mut copy = 2;
+
     while used.iter().any(|taken| taken.eq_ignore_ascii_case(&name)) {
         name = format!("{base} {copy}");
         copy += 1;
@@ -681,6 +702,7 @@ fn render_into(
     let mut rendering_untold = Duration::ZERO;
     loop {
         let ringing = written >= reach.frames;
+
         if ringing && (!reach.rings_out || written + held_quiet.len() as Frames >= reach.frames + longest_tail) {
             break;
         }
@@ -692,6 +714,7 @@ fn render_into(
         crate::render::render_through(project, pos, &mut block[..count], &mut spare, chains.as_deref_mut());
         let taken = pacer.now().saturating_duration_since(began);
         rendering_untold += taken;
+
         if pacer.timing_wanted() {
             let plugins = chains.as_deref().map_or(0, |racks| racks.plugin_spending().nanoseconds);
             pacer.spent_rendering(taken, plugins);
@@ -700,17 +723,21 @@ fn render_into(
         let dropped = skip.min(count);
         skip -= dropped;
         let kept = &mut block[dropped..count];
+
         if kept.is_empty() {
             continue;
         }
+
         if ringing {
             if crate::render::loudest(kept) < QUIET_TAIL {
                 held_quiet.extend_from_slice(kept);
+
                 if held_quiet.len() >= quiet_enough {
                     break;
                 }
                 continue;
             }
+
             if !held_quiet.is_empty() {
                 take(&mut held_quiet, &spare)?;
                 written += held_quiet.len() as Frames;
@@ -721,6 +748,7 @@ fn render_into(
         take(kept, &spare)?;
         written += kept.len() as Frames;
         pacer.wrote(kept.len() as Frames, std::mem::take(&mut rendering_untold));
+
         if pacer.stopped() {
             return Err(io::Error::other(STOPPED));
         }
@@ -769,6 +797,7 @@ fn write_stems(
     let extension = format.extension();
     let mut used: Vec<String> = Vec::new();
     let mut writing = Vec::with_capacity(stems.len());
+
     for track in stems {
         let at = project.tracks.iter().position(|other| other.id == track.id);
         let file = folder.join(format!("{}.{extension}", unused_name(&track.name, &mut used)));
@@ -780,6 +809,7 @@ fn write_stems(
     let mut encoding = Duration::ZERO;
     render_into(project, reach, pacer, chains, &mut |block, spare| {
         let count = block.len();
+
         for (at, _, writer) in writing.iter_mut() {
             match at.and_then(|at| spare.tap(at, count)) {
                 Some(audio) => leaving[..count].copy_from_slice(audio),
@@ -795,6 +825,7 @@ fn write_stems(
     .map_err(|why| failed(folder, why))?;
     pacer.spent_encoding(encoding);
     let mut written = Vec::with_capacity(writing.len());
+
     for (_, file, writer) in writing {
         timed_on_files(pacer, || writer.finish()).map_err(|why| failed(&file, why))?;
         written.push(file);
@@ -892,6 +923,7 @@ fn write_mixdown(
                 encoding += began.elapsed();
                 went?;
                 pacer.wrote(part.len() as Frames, Duration::ZERO);
+
                 if pacer.stopped() {
                     return Err(io::Error::other(STOPPED));
                 }
@@ -903,12 +935,14 @@ fn write_mixdown(
             timed_on_files(pacer, || input.read_exact(&mut header))?;
             let mut bytes = vec![0u8; BLOCK * 8];
             let mut left = frames;
+
             while left > 0 {
                 let count = BLOCK.min(left as usize);
                 let began = Instant::now();
                 let came = input.read_exact(&mut bytes[..count * 8]);
                 reading += began.elapsed();
                 came?;
+
                 for (frame, raw) in block.iter_mut().zip(bytes[..count * 8].chunks_exact(8)) {
                     *frame = [
                         f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]),
@@ -922,6 +956,7 @@ fn write_mixdown(
                 went?;
                 left -= count as Frames;
                 pacer.wrote(count as Frames, Duration::ZERO);
+
                 if pacer.stopped() {
                     return Err(io::Error::other(STOPPED));
                 }
@@ -942,6 +977,7 @@ mod tests {
 
     fn song() -> Project {
         let mut p = Project::new(48_000);
+
         for (name, level) in [("Lead: vox", 0.25f32), ("Beat", 0.5), ("Lead: vox", 0.125)] {
             let Ok(Outcome::Track(track)) = p.apply(Command::AddTrack { name: name.into() }) else {
                 panic!("no track")
@@ -984,6 +1020,7 @@ mod tests {
 
     fn tone_song(level: f32, seconds: u32) -> Project {
         let mut p = Project::new(48_000);
+
         for (name, hz) in [("Low", 220.0f32), ("High", 1_000.0)] {
             let Ok(Outcome::Track(track)) = p.apply(Command::AddTrack { name: name.into() }) else {
                 panic!("no track")
@@ -1177,6 +1214,7 @@ mod tests {
     fn played_in_small_blocks(project: &Project) -> Vec<[f32; 2]> {
         let mut heard = vec![[0.0f32; 2]; project.length() as usize];
         let mut scratch = crate::render::Mixdown::default();
+
         for (at, block) in heard.chunks_mut(256).enumerate() {
             crate::render::render_through(project, (at * 256) as Frames, block, &mut scratch, None);
         }
@@ -1186,6 +1224,7 @@ mod tests {
     fn furthest_apart(one: &[[f32; 2]], other: &[[f32; 2]]) -> (usize, f32) {
         one.iter().zip(other).enumerate().fold((0, 0.0f32), |(at, most), (here, (a, b))| {
             let apart = (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+
             if apart > most { (here, apart) } else { (at, most) }
         })
     }
@@ -1194,6 +1233,7 @@ mod tests {
     fn pan_and_send_automation_export_as_smoothly_as_they_play() {
         let pan = swept(|vox, _| crate::envelope::Target::TrackPan(vox), -1.0, 1.0);
         let send = swept(|vox, room| crate::envelope::Target::SendGain { from: vox, to: room }, 0.0, 1.0);
+
         for (what, project) in [("pan", pan), ("send", send)] {
             let folder = scratch(&format!("smooth-{what}"));
             export(&project, &plan_for(&folder), &|_| true).unwrap();
@@ -1223,6 +1263,7 @@ mod tests {
         let target = crate::envelope::Target::TrackFx { track, slot: 0, knob: 0 };
         project.apply(Command::AddEnvelope { target }).unwrap();
         project.apply(Command::ClearPoints { target, from: 0, to: Frames::MAX }).unwrap();
+
         for (at, value) in [(0, 0.0), (48_000, 1.0)] {
             project.apply(Command::PutPoint { target, point: crate::envelope::Point { at, value, shape: crate::envelope::Shape::Linear } }).unwrap();
         }
@@ -1480,6 +1521,7 @@ mod tests {
         for choice in [Normalise::Off, Normalise::Peak(-0.1), Normalise::Peak(-1.0), Normalise::Loudness(-14.0), Normalise::Loudness(-23.0)] {
             assert_eq!(Normalise::from_key(&choice.key()), Some(choice));
         }
+
         for bad in ["", "peak", "peak 3", "lufs -100", "lufs x", "loud -14", "peak NaN"] {
             assert_eq!(Normalise::from_key(bad), None, "{bad} was accepted");
         }
@@ -1562,6 +1604,7 @@ mod tests {
     fn bussed() -> Project {
         let mut p = Project::new(48_000);
         let mut made = Vec::new();
+
         for name in ["Vox Chain", "Vox 1", "Vox Reverb"] {
             let Ok(Outcome::Track(track)) = p.apply(Command::AddTrack { name: name.into() }) else {
                 panic!("no track")

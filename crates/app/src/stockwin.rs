@@ -69,6 +69,7 @@ impl Window {
             16 => Face::Denoise(Box::new(DenoiseEditor::new(peek.spectra.clone(), rate, look))),
             _ => return None,
         };
+
         if !values.is_empty() {
             match &mut face {
                 Face::Eq(editor) => editor.load(values),
@@ -202,6 +203,7 @@ impl App {
 
     pub(crate) fn settle_stock_windows(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
+
         for editor in std::mem::take(&mut self.stocks_waiting) {
             if let Some(open) = self.stocks.iter_mut().find(|open| open.editor.spot == editor.spot && open.editor.slot == editor.slot) {
                 open.editor = editor;
@@ -219,8 +221,10 @@ impl App {
             tasks.push(opening.map(Message::WindowFocused));
         }
         let gone: Vec<window::Id> = self.stocks.iter().filter(|open| !self.still_there(&open.editor)).map(|open| open.id).collect();
+
         if !gone.is_empty() {
             self.stocks.retain(|open| !gone.contains(&open.id));
+
             if gone.contains(&self.focused) {
                 self.focused = self.main_window;
             }

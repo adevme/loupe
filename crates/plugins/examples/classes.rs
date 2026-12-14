@@ -4,9 +4,11 @@ fn main() {
         Ok(library) => library,
         Err(why) => {
             println!("could not open: {why}");
+
             return;
         }
     };
+
     for (at, class) in library.classes().into_iter().enumerate() {
         let made = unsafe { library.make::<vst3::Steinberg::Vst::IEditController>(&class.id) };
         let said = match made {

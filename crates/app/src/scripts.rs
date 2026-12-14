@@ -42,6 +42,7 @@ pub struct Keys {
 impl Keys {
     pub fn parse(text: &str) -> Option<Self> {
         let mut keys = Self { ctrl: false, alt: false, shift: false, key: String::new() };
+
         for part in text.split('+').map(|part| part.trim().to_lowercase()) {
             match part.as_str() {
                 "ctrl" | "control" | "cmd" => keys.ctrl = true,
@@ -69,11 +70,13 @@ pub struct Script {
 
 fn reference_text() -> String {
     let mut text = String::from("Loupe scripts are Lua 5.4 files in this folder. Every function lives in the loupe table, for example loupe.tracks().\nTimes are in seconds, volumes in dB, pan from -1 to 1. A script is one undo step, and if it fails nothing changes.\nPut a line like -- shortcut: Ctrl+Alt+3 at the top of a script to give it a key.\nA script that calls loupe.on, loupe.every, loupe.after or fetch with a handler keeps running after it is picked, until it is picked again. It reloads by itself when you save its file.\nPut -- autostart: yes at the top to start it whenever Loupe opens.\nA handler gets one table, e, that says what happened.\n\n");
+
     for (call, about) in FUNCTIONS {
         let call = if call.starts_with("print") { call.to_string() } else { format!("loupe.{call}") };
         text.push_str(&format!("{call}\n    {about}\n"));
     }
     text.push_str("\nEvents for loupe.on\n\n");
+
     for (event, about) in EVENTS {
         text.push_str(&format!("{event}\n    {about}\n"));
     }
@@ -89,6 +92,7 @@ fn prepare_folder(folder: &Path) {
     }
     let reference = folder.join(REFERENCE);
     let wanted = reference_text();
+
     if fs::read_to_string(&reference).ok().as_deref() != Some(wanted.as_str()) {
         let _ = fs::write(reference, wanted);
     }
@@ -133,6 +137,7 @@ impl App {
                 self.item(&script.name, side, Some(Message::RunScript(script.path.clone())))
             })
             .collect::<Vec<_>>());
+
         if items.len() == 1 {
             items.push(self.item("No scripts yet", "", None));
         }
@@ -145,6 +150,7 @@ impl App {
         self.overlay = crate::Overlay::None;
         let folder = self.scripts_folder();
         prepare_folder(&folder);
+
         if let Err(why) = crate::files::show_in_folder(&folder.join(REFERENCE)) {
             self.problem = Some(format!("Could not open {}: {why}", folder.display()));
         }
@@ -161,15 +167,18 @@ impl App {
     pub(crate) fn run_script(&mut self, path: &Path) -> Task<Message> {
         self.overlay = crate::Overlay::None;
         let name = script_name(path);
+
         if let Some(at) = self.residents.iter().position(|resident| resident.path == path) {
             let stopped = self.stop_script(at);
             self.notice = Some(format!("Stopped the script \"{name}\"."));
+
             return stopped;
         }
         let source = match fs::read_to_string(path) {
             Ok(source) => source,
             Err(why) => {
                 self.problem = Some(format!("Could not read the script {name}: {why}"));
+
                 return Task::none();
             }
         };
@@ -177,10 +186,12 @@ impl App {
             Ok(machine) => machine,
             Err(why) => {
                 self.problem = Some(format!("Script {name}: {why}"));
+
                 return Task::none();
             }
         };
         let mut plugins: Vec<(String, PathBuf, usize)> = self.found.iter().map(|found| (found.name.clone(), found.path.clone(), found.index)).collect();
+
         for (index, name) in loupe_stock::NAMES.iter().enumerate() {
             if !plugins.iter().any(|(known, _, _)| known == name) {
                 plugins.push((name.to_string(), PathBuf::from(loupe_plugins::BUILT_IN), index));
@@ -189,24 +200,29 @@ impl App {
         let view = View { plugins, ..self.script_view() };
         let hosted = self.project.tracks.iter().flat_map(|track| track.fx.iter()).any(|fx| !loupe_plugins::rack::is_built_in(&fx.path));
         let mut racks = if hosted { self.borrow_racks() } else { None };
+
         if let Some(running) = racks.as_deref_mut() {
             for (track, slot, state) in running.harvest() {
                 let _ = self.project.apply(Command::SetFxState { track, slot, state });
             }
         }
         let done = machine.begin(&source, Turn { project: self.project.clone(), view, plugins: racks });
+
         if let Some(racks) = done.plugins {
             self.racks.keep(racks);
         }
+
         if self.racks.holding() {
             self.follow_chains();
         }
         let stays = done.ran.is_ok() && machine.listens();
         let waits_for = machine.waits_for();
+
         if stays {
             self.residents.push(Resident::new(path.to_path_buf(), name.clone(), machine));
         }
         let finished = self.finish_script(&name, Some(path), done.ran, done.project, stays);
+
         if stays {
             self.notice = Some(format!("The script \"{name}\" is running and waits for {waits_for}. Pick it again to stop it."));
         }
@@ -222,6 +238,7 @@ impl App {
             }
             false => Task::none(),
         };
+
         if self.listen_owner.as_deref() == Some(resident.path.as_path()) {
             self.set_listen(1.0, None);
         }
@@ -261,16 +278,20 @@ impl App {
     pub(crate) fn deliver_script_events(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         let mut rounds = 0;
+
         while !self.script_events.is_empty() {
             rounds += 1;
+
             if rounds > MOST_EVENT_ROUNDS {
                 let names: Vec<&str> = self.script_events.iter().map(Event::name).collect();
                 self.problem = Some(format!("Scripts kept setting each other off, so Loupe stopped passing on {} after {MOST_EVENT_ROUNDS} rounds.", names.join(", ")));
                 self.script_events.clear();
                 break;
             }
+
             for event in std::mem::take(&mut self.script_events) {
                 let mut at = 0;
+
                 while at < self.residents.len() {
                     if !self.residents[at].machine.wants(&event) {
                         at += 1;
@@ -278,6 +299,7 @@ impl App {
                     }
                     let done = self.residents[at].machine.deliver(&event, self.turn());
                     let (name, path) = (self.residents[at].name.clone(), self.residents[at].path.clone());
+
                     if done.ran.is_err() {
                         self.residents.remove(at);
                         self.release_listen_of(&path);
@@ -304,8 +326,10 @@ impl App {
         let mut tasks = vec![self.reload_changed_scripts()];
         let now = Instant::now();
         let mut at = 0;
+
         while at < self.residents.len() {
             let answers = self.residents[at].inbox.lock().map(|mut inbox| std::mem::take(&mut *inbox)).unwrap_or_default();
+
             if !self.residents[at].machine.is_due(now, !answers.is_empty()) {
                 at += 1;
                 continue;
@@ -315,8 +339,10 @@ impl App {
             let done = self.residents[at].machine.tick(now, turn);
             let (name, path) = (self.residents[at].name.clone(), self.residents[at].path.clone());
             let finished = done.ran.is_err() || !self.residents[at].machine.listens();
+
             if finished {
                 self.residents.remove(at);
+
                 if done.ran.is_err() {
                     self.release_listen_of(&path);
                 }
@@ -331,15 +357,18 @@ impl App {
     fn reload_changed_scripts(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         let changed: Vec<usize> = self.residents.iter().enumerate().filter(|(_, resident)| resident.written() != resident.written_at).map(|(at, _)| at).collect();
+
         for at in changed.into_iter().rev() {
             let path = self.residents[at].path.clone();
             let name = self.residents[at].name.clone();
             tasks.push(self.stop_script(at));
+
             if !path.exists() {
                 self.notice = Some(format!("The script \"{name}\" was deleted, so it stopped."));
                 continue;
             }
             tasks.push(self.run_script(&path));
+
             if self.residents.iter().any(|resident| resident.path == path) {
                 self.notice = Some(format!("Reloaded the script \"{name}\" after its file changed."));
             }
@@ -374,31 +403,39 @@ impl App {
                     true => format!("Stopped the script {name}: {why}"),
                     false => format!("Script {name}: {why}"),
                 });
+
                 return Task::none();
             }
         };
         let wishes = ran.wishes;
+
         if let Some(level) = wishes.listen {
             self.set_listen(level, from);
         }
         let inbox = from.and_then(|path| self.residents.iter().find(|resident| resident.path == path)).map_or_else(Arc::default, |resident| resident.inbox.clone());
+
         for fetch in &wishes.fetches {
             ask(fetch.clone(), inbox.clone());
         }
+
         if let Some(chosen) = wishes.select {
             self.choose(chosen);
         }
+
         if let Some(at) = wishes.seek {
             self.seek(at);
         }
+
         for (track, slot, knob, value) in wishes.tweaks {
             self.engine.tweak(track, slot, knob, value);
         }
+
         if let Some(range) = wishes.looped {
             self.set_loop(range);
             self.cache.clear();
         }
         let printed = wishes.printed.iter().rev().take(MOST_PRINTED).rev().cloned().collect::<Vec<_>>().join("  ·  ");
+
         if !quiet || !printed.is_empty() {
             self.notice = Some(match (printed.is_empty(), ran.changed) {
                 (true, true) => format!("Ran the script \"{name}\": it changed your song. Ctrl+Z undoes it."),
@@ -407,11 +444,13 @@ impl App {
             });
         }
         let mut tasks = Vec::new();
+
         for (track, armed) in wishes.arm {
             if self.armed.contains(&track) != armed {
                 tasks.push(self.handle(Message::ToggleArm(track)));
             }
         }
+
         if wishes.record.is_none() && wishes.play.is_some_and(|play| play != self.playing) {
             tasks.push(self.handle(Message::TogglePlay));
         }
@@ -421,6 +460,7 @@ impl App {
             Some(Record::Next) => tasks.push(self.next_take()),
             _ => {}
         }
+
         if let Some(stems) = wishes.export {
             self.export.split = stems;
             tasks.push(self.start_export());
@@ -430,8 +470,10 @@ impl App {
 
     pub(crate) fn autostart_scripts(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
+
         for script in self.scripts.clone() {
             let Ok(source) = fs::read_to_string(&script.path) else { continue };
+
             if !scripting::autostarts(&source) || self.residents.iter().any(|resident| resident.path == script.path) {
                 continue;
             }
@@ -468,6 +510,7 @@ fn ask(fetch: Fetch, inbox: Arc<Mutex<Vec<Response>>>) {
     std::thread::spawn(move || {
         let agent = ureq::AgentBuilder::new().timeout(FETCH_TIMEOUT).build();
         let mut request = agent.request(&fetch.method, &fetch.url);
+
         for (name, value) in &fetch.headers {
             request = request.set(name, value);
         }
@@ -484,6 +527,7 @@ fn ask(fetch: Fetch, inbox: Arc<Mutex<Vec<Response>>>) {
             }
             Err(why) => (0, why.to_string()),
         };
+
         if let Ok(mut inbox) = inbox.lock() {
             inbox.push(Response { id: fetch.id, status, body });
         }
@@ -547,6 +591,7 @@ mod tests {
 
     fn wait_for_answer(app: &App) {
         let deadline = Instant::now() + Duration::from_secs(5);
+
         while app.residents[0].inbox.lock().unwrap().is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -564,6 +609,7 @@ mod tests {
         assert_eq!(app.residents.len(), 1, "the script did not keep running");
         wait_for_answer(&app);
         let deadline = Instant::now() + Duration::from_secs(2);
+
         while app.residents[0].machine.kept("heard").is_none() && Instant::now() < deadline {
             let _ = app.run_due_scripts();
             std::thread::sleep(Duration::from_millis(50));
@@ -739,6 +785,7 @@ mod tests {
         let mut app = App::bare();
         let _ = app.run_script(&path);
         assert_eq!(app.script_tick(), Some(Duration::from_millis(SHORTEST_TICK_MS)));
+
         for _ in 0..2 {
             std::thread::sleep(Duration::from_millis(20));
             let _ = app.run_due_scripts();
@@ -761,6 +808,7 @@ mod tests {
     fn the_examples_run_cleanly() {
         let mut project = loupe_engine::Project::new(48_000);
         project.apply(loupe_engine::Command::AddTrack { name: "Drums".into() }).unwrap();
+
         for (name, body) in EXAMPLES {
             scripting::run(body, name, &mut project, View::default(), None).unwrap_or_else(|why| panic!("{name}: {why}"));
         }

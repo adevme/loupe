@@ -158,6 +158,7 @@ pub struct Heard {
 
 pub fn key_name(key: u8) -> String {
     let root = KEYS[(key % 12) as usize];
+
     if key < 12 {
         format!("{root} major")
     } else {
@@ -256,6 +257,7 @@ impl Listener {
     pub fn hear(&mut self, frame: Frame) -> bool {
         self.sum += (frame[0] + frame[1]) * 0.5;
         self.count += 1;
+
         if self.count < self.squeeze {
             return false;
         }
@@ -265,6 +267,7 @@ impl Listener {
         let mut changed = false;
         self.block[self.filled] = sample;
         self.filled += 1;
+
         if self.filled == BLOCK {
             self.filled = 0;
             changed |= self.read_block();
@@ -272,12 +275,15 @@ impl Listener {
         self.low += (sample - self.low) * self.low_pull;
         self.high += (sample - self.high) * self.high_pull;
         let bands = [self.low, self.high - self.low, sample - self.high];
+
         for (energy, band) in self.frame_energy.iter_mut().zip(bands) {
             *energy += (band * band - *energy) * self.smooth_pull;
         }
         self.frame_count += 1;
+
         if self.frame_count == self.frame_len {
             let mut onset = 0.0;
+
             for band in 0..3 {
                 let level = (1.0 + 1000.0 * self.frame_energy[band]).ln();
                 onset += (level - self.last_level[band]).max(0.0) * BAND_WEIGHTS[band];
@@ -289,6 +295,7 @@ impl Listener {
             self.onset_at = (self.onset_at + 1) % kept;
             self.onset_total += 1;
             self.since_tempo += 1;
+
             if self.since_tempo as f32 >= self.frames_per_second() {
                 self.since_tempo = 0;
                 changed |= self.read_tempo();
@@ -304,15 +311,18 @@ impl Listener {
 
     fn read_block(&mut self) -> bool {
         let loud = self.block.iter().map(|sample| sample * sample).sum::<f32>() / BLOCK as f32;
+
         if loud < SILENT * SILENT {
             return false;
         }
         self.heard_samples += BLOCK as u64;
         self.heard.seconds = self.heard_samples as f32 / self.rate;
         let mut block_chroma = [0.0f64; 12];
+
         for (class, step) in &self.notes {
             let pull = 2.0 * step.cos();
             let (mut before, mut older) = (0.0f32, 0.0f32);
+
             for (sample, shape) in self.block.iter().zip(&self.window) {
                 let now = sample * shape + pull * before - older;
                 older = before;
@@ -322,6 +332,7 @@ impl Listener {
             block_chroma[*class] += power.max(0.0).sqrt() as f64;
         }
         let total: f64 = block_chroma.iter().sum();
+
         if total > 0.0 {
             for (kept, value) in self.chroma.iter_mut().zip(block_chroma) {
                 *kept += value / total;
@@ -342,6 +353,7 @@ impl Listener {
         scores.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
         let (best, top) = scores[0];
         let runner = scores.iter().find(|(key, _)| *key != best && *key != relative_of(best)).map_or(0.0, |(_, score)| *score);
+
         if top.is_finite() && top > 0.0 {
             self.heard.key = Some(best);
             self.heard.sure = ((top - runner) * 4.0).clamp(0.0, 1.0) * (self.heard.seconds / 10.0).min(1.0);
@@ -352,6 +364,7 @@ impl Listener {
         let fps = self.frames_per_second();
         let kept = self.onsets.len();
         let count = self.onset_total.min(kept);
+
         if (count as f32) < TEMPO_AFTER_SECONDS * fps {
             return false;
         }
@@ -363,6 +376,7 @@ impl Listener {
         let raw = |lag: usize| if lag == 0 || lag >= count { 0.0 } else { (0..count - lag).map(|at| centred[at] * centred[at + lag]).sum::<f32>() / (count - lag) as f32 };
         let shortest_bar = (BAR_BEATS * 60.0 * fps / FASTEST_BPM) as usize;
         let longest_bar = ((BAR_BEATS * 60.0 * fps / SLOWEST_BPM) as usize).min(count / 2);
+
         if longest_bar <= shortest_bar + 2 {
             return false;
         }
@@ -372,6 +386,7 @@ impl Listener {
         let Some(strongest) = (shortest_bar..=longest_bar).map(|lag| scores[lag]).reduce(f32::max) else {
             return false;
         };
+
         if strongest <= 0.0 {
             return false;
         }
@@ -404,6 +419,7 @@ fn correlation(a: &[f32; 12], b: &[f32; 12]) -> f32 {
     let mean_a = a.iter().sum::<f32>() / 12.0;
     let mean_b = b.iter().sum::<f32>() / 12.0;
     let (mut top, mut spread_a, mut spread_b) = (0.0, 0.0, 0.0);
+
     for at in 0..12 {
         let (x, y) = (a[at] - mean_a, b[at] - mean_b);
         top += x * y;
@@ -415,6 +431,7 @@ fn correlation(a: &[f32; 12], b: &[f32; 12]) -> f32 {
 
 pub fn listen_to(audio: &[Frame], rate: f32) -> Heard {
     let mut listener = Listener::new(rate);
+
     for frame in audio {
         listener.hear(*frame);
     }
@@ -489,9 +506,11 @@ impl Effect for KeyListener {
             self.reset();
         }
         let mut changed = false;
+
         for frame in audio.iter() {
             changed |= self.listener.hear(*frame);
         }
+
         if changed {
             self.say();
         }
@@ -555,6 +574,7 @@ mod tests {
         let chords = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]];
         let mut audio = song(92.0, &chords, 12.0);
         let before = audio.clone();
+
         for block in audio.chunks_mut(512) {
             plugin.process(block);
         }
@@ -576,6 +596,7 @@ mod tests {
         assert_eq!(shared.key(), None);
         let chords = [[57, 60, 64], [50, 53, 57], [52, 56, 59], [57, 60, 64]];
         let mut audio = song(92.0, &chords, 24.0);
+
         for block in audio.chunks_mut(512) {
             plugin.process(block);
         }

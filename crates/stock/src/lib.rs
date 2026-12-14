@@ -98,6 +98,7 @@ impl Param {
             return self.default;
         }
         let value = value.clamp(self.min, self.max);
+
         if matches!(self.unit, Unit::Switch | Unit::Choice) {
             value.round()
         } else {
@@ -235,6 +236,7 @@ pub(crate) struct Values<const N: usize> {
 impl<const N: usize> Values<N> {
     pub(crate) fn new(params: &'static [Param]) -> Self {
         let mut now = [0.0; N];
+
         for (slot, param) in now.iter_mut().zip(params) {
             *slot = param.default;
         }
@@ -248,6 +250,7 @@ impl<const N: usize> Values<N> {
     pub(crate) fn set(&mut self, index: usize, value: f32) {
         if let (Some(slot), Some(param)) = (self.now.get_mut(index), self.params.get(index)) {
             let value = param.clamp(value);
+
             if *slot != value {
                 *slot = value;
                 self.changed = true;
@@ -314,6 +317,7 @@ mod tests {
             let mut effect = make(name).unwrap_or_else(|| panic!("{name} is missing"));
             assert_eq!(effect.name(), name);
             effect.prepare(44_100.0);
+
             for (index, param) in effect.params().iter().enumerate() {
                 assert_eq!(effect.value(index), param.default, "{name} {}", param.id);
                 assert!(param.min < param.max && (param.min..=param.max).contains(&param.default));
@@ -333,6 +337,7 @@ mod tests {
     fn every_knob_maps_to_a_real_position() {
         for name in NAMES {
             let effect = make(name).unwrap();
+
             for param in effect.params() {
                 for value in [param.min, param.default, param.max] {
                     let position = param.to_position(value);

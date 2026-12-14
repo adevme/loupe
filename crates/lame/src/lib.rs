@@ -41,6 +41,7 @@ fn refused(code: c_int) -> String {
 impl Encoder {
     pub fn constant(rate_in: u32, rate_out: u32, kbps: u32) -> Result<Self, String> {
         let state = unsafe { lame_init() };
+
         if state.is_null() {
             return Err("the MP3 encoder could not start".into());
         }
@@ -73,6 +74,7 @@ impl Encoder {
             lame_encode_buffer_interleaved_ieee_float(self.0, interleaved.as_ptr(), frames as c_int, out[start..].as_mut_ptr(), room as c_int)
         };
         out.truncate(start + wrote.max(0) as usize);
+
         if wrote < 0 {
             return Err(refused(wrote));
         }
@@ -84,6 +86,7 @@ impl Encoder {
         out.resize(start + SPARE_BYTES, 0);
         let wrote = unsafe { lame_encode_flush(self.0, out[start..].as_mut_ptr(), SPARE_BYTES as c_int) };
         out.truncate(start + wrote.max(0) as usize);
+
         if wrote < 0 {
             return Err(refused(wrote));
         }

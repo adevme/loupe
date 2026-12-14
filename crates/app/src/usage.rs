@@ -17,6 +17,7 @@ static KEPT: Mutex<Option<Usage>> = Mutex::new(None);
 
 pub fn finish() {
     let kept = KEPT.lock().ok().and_then(|kept| kept.clone());
+
     if let Some(usage) = kept {
         usage.finish();
     }
@@ -42,6 +43,7 @@ pub fn system() -> &'static str {
 
 pub fn new_install_id() -> String {
     let mut bytes = [0u8; 16];
+
     for (i, half) in bytes.chunks_mut(8).enumerate() {
         let mut hasher = RandomState::new().build_hasher();
         hasher.write_usize(i);
@@ -74,6 +76,7 @@ fn send(install: &str, actions: &[Action]) {
         return;
     }
     let agent = ureq::AgentBuilder::new().timeout(WAIT).build();
+
     for action in actions {
         let _ = agent.post(PING).set("Content-Type", "application/json").send_string(&body(install, action));
     }
@@ -100,26 +103,31 @@ impl Usage {
     pub fn begin(stored: &settings::Settings) -> (Self, bool) {
         let first_run = stored.usage.is_none();
         let on = stored.usage.unwrap_or(false);
+
         if first_run {
             let _ = settings::save("usage", "off");
         }
         let first_time_asked = first_run;
         let left_open = session_file().and_then(|file| std::fs::read_to_string(file).ok()).map(|text| text.trim().to_string());
+
         if let Some(file) = session_file() {
             let _ = std::fs::write(file, THIS);
         }
         let mut usage = Self { on, install: stored.install_id.clone(), started: Instant::now() };
+
         if !on || first_time_asked {
             if first_time_asked && usage.install.is_none() {
                 let install = new_install_id();
                 let _ = settings::save("install_id", &install);
                 usage.install = Some(install);
             }
+
             if first_time_asked {
                 usage.on = false;
                 let _ = settings::save("last_version", THIS);
             }
             usage.keep();
+
             return (usage, first_time_asked);
         }
         let mut actions = Vec::new();
@@ -135,11 +143,13 @@ impl Usage {
             }
             _ => {}
         }
+
         if let Some(version) = left_open.filter(|version| parts(version).is_some()) {
             actions.push(Action::Crashed { version });
         }
         actions.push(Action::Opened);
         let _ = settings::save("last_version", THIS);
+
         if let Some(install) = usage.install.clone() {
             std::thread::spawn(move || send(&install, &actions));
         }
@@ -157,6 +167,7 @@ impl Usage {
         if let Some(file) = session_file() {
             let _ = std::fs::remove_file(file);
         }
+
         if let (true, Some(install)) = (self.on, &self.install) {
             let minutes = self.started.elapsed().as_secs() / 60;
             send(install, &[Action::Closed { minutes }]);
@@ -167,12 +178,14 @@ impl Usage {
 impl App {
     pub(crate) fn set_usage(&mut self, on: bool) {
         self.usage.on = on;
+
         if on && self.usage.install.is_none() {
             let install = new_install_id();
             let _ = settings::save("install_id", &install);
             self.usage.install = Some(install);
         }
         self.usage.keep();
+
         if let Err(why) = settings::save("usage", if on { "on" } else { "off" }) {
             self.problem = Some(format!("Could not save settings: {why}"));
         }

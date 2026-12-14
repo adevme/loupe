@@ -66,6 +66,7 @@ impl canvas::Program<Change> for Hits<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let look = self.editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -84,6 +85,7 @@ impl canvas::Program<Change> for Hits<'_> {
         };
         let input: Vec<Point> = moments.iter().enumerate().map(|(i, moment)| Point::new(left + i as f32 * step, level_y(moment.input))).collect();
         frame.stroke(&polyline(&input), Stroke::default().with_color(fade(look.text, 0.16)).with_width(1.0));
+
         for db in [-WIDEST_CHANGE_DB, -6.0, 6.0, WIDEST_CHANGE_DB] {
             let y = middle - db / WIDEST_CHANGE_DB * half;
             guide(&mut frame, Point::new(left, y), width, look.grid);

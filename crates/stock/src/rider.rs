@@ -151,6 +151,7 @@ impl Effect for Rider {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         for frame in audio.iter_mut() {
             let heard = (frame[0] + frame[1]) * 0.5;
             let whole = heard.abs();
@@ -160,6 +161,7 @@ impl Effect for Rider {
             let loud_db = db_of(self.loudness);
             let voiced = self.band_loudness >= self.loudness * (1.0 - self.voice_share);
             let speaking = loud_db > self.idle_db && voiced;
+
             if speaking {
                 self.held = self.hold;
             } else if self.held > 0 {

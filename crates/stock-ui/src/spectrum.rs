@@ -39,17 +39,20 @@ impl Spectrum {
 
     pub fn analyse(&mut self) {
         let gain_of_window = 2.0 / (POINTS as f32 * 0.5);
+
         for i in 0..POINTS {
             self.real[i] = self.raw[i] * self.window[i];
             self.imaginary[i] = 0.0;
         }
         transform(&mut self.real, &mut self.imaginary);
         let bin_hz = self.rate / POINTS as f32;
+
         for bin in 0..POINTS / 2 {
             self.power[bin] = (self.real[bin].powi(2) + self.imaginary[bin].powi(2)) as f64;
             self.running[bin + 1] = self.running[bin] + self.power[bin];
         }
         let reach = 2f32.powf(SMOOTHING_OCTAVES / 2.0);
+
         for bin in 1..POINTS / 2 {
             let low = ((bin as f32 / reach).floor() as usize).max(1);
             let high = ((bin as f32 * reach).ceil() as usize).clamp(bin + 1, POINTS / 2);
@@ -65,6 +68,7 @@ impl Spectrum {
     pub fn level_at(&self, from_hz: f32, to_hz: f32) -> f32 {
         let bin_hz = self.rate / POINTS as f32;
         let wanted = (from_hz * to_hz).sqrt() / bin_hz;
+
         if !wanted.is_finite() {
             return FLOOR_DB;
         }
@@ -78,24 +82,30 @@ impl Spectrum {
 fn transform(real: &mut [f32], imaginary: &mut [f32]) {
     let n = real.len();
     let mut j = 0;
+
     for i in 1..n {
         let mut bit = n >> 1;
+
         while j & bit != 0 {
             j ^= bit;
             bit >>= 1;
         }
         j |= bit;
+
         if i < j {
             real.swap(i, j);
             imaginary.swap(i, j);
         }
     }
     let mut length = 2;
+
     while length <= n {
         let angle = -2.0 * PI / length as f32;
         let (step_sin, step_cos) = angle.sin_cos();
+
         for start in (0..n).step_by(length) {
             let (mut turn_cos, mut turn_sin) = (1.0f32, 0.0f32);
+
             for k in 0..length / 2 {
                 let (a, b) = (start + k, start + k + length / 2);
                 let (br, bi) = (real[b] * turn_cos - imaginary[b] * turn_sin, real[b] * turn_sin + imaginary[b] * turn_cos);
@@ -121,6 +131,7 @@ mod tests {
         let rate = 48_000.0;
         let mut spectrum = Spectrum::new(rate);
         let hz = 1000.0;
+
         for (i, sample) in spectrum.samples().iter_mut().enumerate() {
             *sample = 0.5 * (TAU * hz * i as f32 / rate).sin();
         }

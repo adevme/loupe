@@ -94,12 +94,14 @@ impl App {
 
     fn view_menu(&self) -> Element<'_, Message> {
         let mut items = Vec::new();
+
         if self.screen != Screen::Home {
             let mixer = if self.mixer_open { "Mixer ✓" } else { "Mixer" };
             items.push(self.item(mixer, "F6", Some(Message::ToggleMixer)));
             let audio = if self.pool_open { "All audio ✓" } else { "All audio" };
             items.push(self.item(audio, "", Some(Message::TogglePool)));
             let out_of_sight = self.project.tracks.iter().filter(|track| track.hidden).count();
+
             if out_of_sight > 0 {
                 let how_many = match out_of_sight {
                     1 => "Show the hidden track".to_string(),
@@ -188,6 +190,7 @@ impl App {
         let has_song = !self.project.tracks.is_empty();
         let mut items = vec![self.item("Open project…", "Ctrl+O", Some(Message::OpenProject))];
         items.push(self.item("Open with plugins off…", "Hold Shift", Some(Message::OpenWithPluginsOff)));
+
         if self.plugins_are_off() {
             items.push(self.item("Turn plugins back on", "", Some(Message::PluginsBackOn)));
         }
@@ -196,6 +199,7 @@ impl App {
         items.push(self.item("Save as…", "Ctrl+Shift+S", Some(Message::SaveAs)));
         items.push(self.item("Save as template…", "", Some(Message::SaveAsTemplate)));
         items.push(self.item("Import audio…", "Ctrl+I", Some(Message::Import)));
+
         if has_song {
             items.push(self.item("Export…", "Ctrl+E", Some(Message::OpenExport)));
         }
@@ -241,6 +245,7 @@ impl App {
             "",
             above.map(|parent| Message::SetTrackParent { track, parent: Some(parent) }),
         ));
+
         if inside {
             items.push(self.item("Take out of its folder", "", Some(Message::SetTrackParent { track, parent: None })));
         }
@@ -252,11 +257,13 @@ impl App {
         items.push(self.item(if keys { "Record notes from keys ✓" } else { "Record notes from keys" }, "", Some(Message::ToggleRecordsNotes(track))));
         let printing = self.project.track(track).is_some_and(|t| t.print_takes);
         items.push(self.item(if printing { "Keep Rec plugins in takes ✓" } else { "Keep Rec plugins in takes" }, "", Some(Message::TogglePrintTakes(track))));
+
         if let Some(found) = self.project.track(track).filter(|t| t.clips.iter().any(|clip| clip.lane.is_some())) {
             items.push(self.item(if found.takes_open { "Show takes ✓" } else { "Show takes" }, "", Some(Message::ToggleTakes(track))));
             let unused = crate::takes::unused_takes(found) > 0;
             items.push(self.item("Delete unused takes", "", unused.then_some(Message::DeleteUnusedTakes(track))));
         }
+
         if let Some(input) = self.project.track(track).filter(|t| !t.records_notes).map(|t| t.input.name()) {
             items.push(self.item("Record from", input, Some(Message::StartInputs(track))));
         }
@@ -280,6 +287,7 @@ impl App {
         };
         let (mono, pairs): (Vec<InputChannels>, Vec<InputChannels>) = InputChannels::every(inputs).into_iter().partition(|channels| channels.width() == 1);
         let mut items = vec![container(text("Record from").size(12).color(palette.text_dim)).padding([4, 4]).into()];
+
         if inputs == 0 {
             items.push(container(text("No recording input found. Check Settings > Recording.").size(12.5)).padding([4, 4]).into());
             return self.menu(items);
@@ -525,6 +533,7 @@ pub fn text_logo() -> iced::widget::image::Handle {
 
 pub fn colour_from_hex(typed: &str) -> Option<[u8; 3]> {
     let digits = typed.trim().trim_start_matches('#');
+
     if digits.len() != 6 {
         return None;
     }
@@ -552,6 +561,7 @@ impl App {
             if shape.is_some() { Message::RemoveEnvelope(target) } else { Message::AddEnvelope(target) },
         )]
         .spacing(2);
+
         if shape.is_some() {
             body = body
                 .push(line(

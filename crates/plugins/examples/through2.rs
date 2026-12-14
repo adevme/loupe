@@ -13,6 +13,7 @@ fn main() {
         Ok(_) => println!("loaded"),
         Err(why) => {
             println!("trouble: {why}");
+
             return;
         }
     }
@@ -24,6 +25,7 @@ fn main() {
     let began = std::time::Instant::now();
     let source = audio.clone();
     let mut after = 0.0f32;
+
     for _ in 0..20 {
         audio = source.clone();
         rack.process(&mut audio);
@@ -31,6 +33,7 @@ fn main() {
     }
     println!("peak in {before:.4} out {after:.4}");
     println!("{:.3} ms per block", began.elapsed().as_secs_f64() * 1000.0 / 20.0);
+
     for slot in rack.slots() {
         if let Some(why) = &slot.trouble {
             println!("trouble: {why}");

@@ -19,6 +19,7 @@ fn make_project_folders(project_file: &Path) {
         return;
     };
     let has_its_own_folder = folder.file_name().is_some_and(|name| Some(name) == project_file.file_stem());
+
     if has_its_own_folder {
         for name in PROJECT_FOLDERS {
             let _ = std::fs::create_dir_all(folder.join(name));
@@ -33,6 +34,7 @@ pub(crate) fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
     let written = std::fs::File::create(&unfinished)
         .and_then(|mut out| out.write_all(text.as_bytes()).and_then(|()| out.sync_all()))
         .and_then(|()| std::fs::rename(&unfinished, file));
+
     if written.is_err() {
         let _ = std::fs::remove_file(&unfinished);
     }
@@ -97,12 +99,15 @@ impl App {
         let asked_to_save = loupe_plugins::sandbox::asked_to_save_the_song();
         let asked_to_undo = loupe_plugins::sandbox::asked_to_undo_an_edit();
         let asked_to_redo = loupe_plugins::sandbox::asked_to_redo_an_edit();
+
         if asked_to_save && self.overlay != Overlay::SaveName {
             doing.push(self.update(Message::Save));
         }
+
         if asked_to_undo {
             doing.push(self.update(Message::Undo));
         }
+
         if asked_to_redo {
             doing.push(self.update(Message::Redo));
         }
@@ -121,15 +126,18 @@ impl App {
 
     pub(crate) fn save_named(&mut self, typed: &str) {
         let name = file_safe(typed);
+
         if name.is_empty() {
             return;
         }
         let folder = settings::projects_folder(self.folder.as_deref()).join(&name);
         let file = folder.join(format!("{name}.{EXTENSION}"));
+
         if file.exists() && self.path.as_deref() != Some(file.as_path()) {
             self.entry_problem = Some(format!("A project called {name} already exists."));
             return;
         }
+
         if let Err(why) = std::fs::create_dir_all(&folder) {
             self.entry_problem = Some(format!("Could not make {}: {why}", folder.display()));
             return;
@@ -243,6 +251,7 @@ impl App {
 
     pub(crate) fn save_template(&mut self, typed: &str) {
         let name = file_safe(typed);
+
         if name.is_empty() {
             return;
         }
@@ -282,6 +291,7 @@ impl App {
         self.listen_if_armed();
         self.bpm = crate::format_bpm(self.project.bpm);
         self.set_loop(None);
+
         if self.playing {
             self.engine.stop();
             self.playing = false;
@@ -299,6 +309,7 @@ impl App {
         let healed = crate::takes::heal_copied_take_chains(&mut project);
         self.replace_project(project, heights.into_iter().collect());
         let heal_word = crate::takes::word_for_healed(&healed);
+
         if heal_word.is_some() {
             self.keep_for_undo(as_saved, None);
             self.revision += 1;
@@ -306,6 +317,7 @@ impl App {
         self.screen = Screen::Song;
         let newer = opened.saved.saved_by.as_deref().filter(|by| crate::versions::newer_than_this(by));
         let protect = newer.is_some() || !opened.saved.skipped.is_empty();
+
         if protect && !as_template {
             self.path = None;
             self.dirty = true;
@@ -315,15 +327,18 @@ impl App {
                 env!("CARGO_PKG_VERSION")
             ));
         }
+
         if as_template {
             self.path = None;
             self.dirty = true;
         }
+
         if !as_template && !protect {
             settings::remember(&path);
             self.happened(crate::scripting::Event::SongOpen(path.clone()));
             self.path = Some(path);
         }
+
         if let Some(word) = heal_word {
             self.dirty = true;
             self.notice = Some(match self.notice.take() {
@@ -347,6 +362,7 @@ fn read_file(path: &Path, rate: u32) -> Result<Opened, String> {
 pub(crate) fn read_text(text: &str, rate: u32) -> Result<Opened, String> {
     let saved = SavedProject::parse(text)?;
     let mut files: Vec<&PathBuf> = Vec::new();
+
     for audio in &saved.sources {
         if !files.contains(&audio) {
             files.push(audio);
@@ -446,8 +462,10 @@ mod tests {
         let healed = crate::takes::heal_copied_take_chains(&mut project);
         let after: usize = project.tracks.iter().map(|track| track.fx.len()).sum();
         println!("plugins on tracks: {before} -> {after}; {healed:?}");
+
         for track in &as_saved.tracks {
             let Some(source) = track.name.split(" take ").next().and_then(|name| as_saved.tracks.iter().find(|one| one.name == name)) else { continue };
+
             if source.id == track.id || !track.name.contains(" take ") {
                 continue;
             }

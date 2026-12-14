@@ -21,6 +21,7 @@ impl IHostApplicationTrait for Us {
         }
         let said: Vec<u16> = "Loupe".encode_utf16().collect();
         let out = unsafe { &mut *name };
+
         for (slot, unit) in out.iter_mut().zip(said.iter().chain(std::iter::once(&0))) {
             *slot = *unit;
         }
@@ -32,17 +33,23 @@ impl IHostApplicationTrait for Us {
             return kNotImplemented;
         }
         unsafe { *obj = std::ptr::null_mut() };
+
         if asked_for(iid, &IMessage_iid) {
             let made = message::note();
+
             if let Some(found) = made.to_com_ptr::<IMessage>() {
                 unsafe { *obj = found.into_raw() as *mut std::ffi::c_void };
+
                 return kResultOk;
             }
         }
+
         if asked_for(iid, &IAttributeList_iid) {
             let made = message::attributes();
+
             if let Some(found) = made.to_com_ptr::<IAttributeList>() {
                 unsafe { *obj = found.into_raw() as *mut std::ffi::c_void };
+
                 return kResultOk;
             }
         }

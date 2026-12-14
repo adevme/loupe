@@ -19,6 +19,7 @@ pub fn read(message: &[u8]) -> Option<KeyEvent> {
     let (&status, rest) = message.split_first()?;
     let (&key, rest) = rest.split_first()?;
     let velocity = rest.first().copied().unwrap_or(0);
+
     if key > 127 {
         return None;
     }
@@ -47,6 +48,7 @@ impl MidiKeys {
         let ports = probe.ports();
         let mut names = Vec::new();
         let mut connections = Vec::new();
+
         for port in &ports {
             if !wanted.is_empty() && !probe.port_name(port).is_ok_and(|name| wanted.iter().any(|pick| *pick == name)) {
                 continue;
@@ -65,6 +67,7 @@ impl MidiKeys {
                 },
                 (),
             );
+
             if let Ok(connection) = connected {
                 names.push(name);
                 connections.push(connection);

@@ -69,6 +69,7 @@ impl canvas::Program<Change> for Scroll<'_> {
         let editor = self.editor;
         let look = editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }

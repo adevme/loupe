@@ -315,10 +315,12 @@ pub fn render_through(
     chains: Option<&mut (dyn Chains + '_)>,
 ) {
     let mut after = chains;
+
     if let Some(racks) = after.as_deref_mut() {
         racks.song_goes(Song::rolling(project, pos));
     }
     mix_tracks_metered(project, pos, out, None, None, scratch, after.as_deref_mut());
+
     if let Some(chains) = after.as_deref_mut() {
         chains.process_master(out);
     }
@@ -334,6 +336,7 @@ pub fn scale(out: &mut [[f32; 2]], from: f32, to: f32) {
         return;
     }
     let step = (to - from) / out.len().max(1) as f32;
+
     for (i, frame) in out.iter_mut().enumerate() {
         let level = from + step * (i + 1) as f32;
         frame[0] *= level;
@@ -366,6 +369,7 @@ impl Line {
         let out = self.held[self.at];
         self.held[self.at] = frame;
         self.at += 1;
+
         if self.at == self.held.len() {
             self.at = 0;
         }
@@ -434,6 +438,7 @@ impl Mixdown {
         let rewired = self.rewired(project);
         self.shape.clear();
         self.shape.extend(project.tracks.iter().map(shape_of));
+
         if racks.is_some() || self.lags.len() != project.tracks.len() {
             self.lags.clear();
             self.lags.extend(project.tracks.iter().map(|track| own_lag(track, racks)));
@@ -443,10 +448,12 @@ impl Mixdown {
         self.ordered = match project.render_order() {
             Some(order) => {
                 self.order.extend(order);
+
                 for id in &self.order {
                     self.index.push(project.tracks.iter().position(|t| t.id == *id).unwrap_or(usize::MAX));
                 }
                 self.work_out_waves(project);
+
                 if self.work_out_delays(project, rewired) {
                     self.next = None;
                 }
@@ -467,18 +474,22 @@ impl Mixdown {
         self.feed.clear();
         self.feed.resize(count, 0);
         let mut next = 0;
+
         for (index, track) in project.tracks.iter().enumerate() {
             self.feed[index] = next;
             next += 1 + track.sends.len();
         }
         self.lines.resize_with(next, Line::default);
+
         if rewired {
             for line in self.lines.iter_mut() {
                 line.delay = 0;
             }
         }
+
         for step in (0..self.order.len()).rev() {
             let index = self.index[step];
+
             if index == usize::MAX {
                 continue;
             }
@@ -486,6 +497,7 @@ impl Mixdown {
             let down = |id: TrackId| project.tracks.iter().position(|t| t.id == id);
             let up = track.parent.and_then(down).map(|parent| self.ahead[parent]).unwrap_or(0);
             let mut wants = up;
+
             for send in &track.sends {
                 if let Some(target) = down(send.to) {
                     wants = wants.max(self.ahead[target]);
@@ -494,6 +506,7 @@ impl Mixdown {
             self.ahead[index] = wants + self.lags[index];
             let first = self.feed[index];
             self.lines[first].delay = wants - up;
+
             for (which, send) in track.sends.iter().enumerate() {
                 self.lines[first + 1 + which].delay = match down(send.to) {
                     Some(target) => wants - self.ahead[target],
@@ -502,6 +515,7 @@ impl Mixdown {
             }
         }
         let mut moved = rewired || self.ahead != self.ahead_was;
+
         for line in self.lines.iter_mut() {
             if rewired || line.held.len() != line.delay {
                 line.settle();
@@ -515,9 +529,11 @@ impl Mixdown {
         self.depth.clear();
         self.depth.resize(self.order.len(), 0);
         self.waves.clear();
+
         for step in 0..self.order.len() {
             let Some(track) = project.tracks.iter().find(|t| t.id == self.order[step]) else { continue };
             let next = self.depth[step] + 1;
+
             for fed in track.parent.into_iter().chain(track.sends.iter().map(|send| send.to)) {
                 if let Some(at) = self.order.iter().position(|id| *id == fed) {
                     self.depth[at] = self.depth[at].max(next);
@@ -525,6 +541,7 @@ impl Mixdown {
             }
         }
         let mut from = 0;
+
         for step in 1..=self.order.len() {
             if step == self.order.len() || self.depth[step] != self.depth[from] {
                 self.waves.push((from, step));
@@ -539,17 +556,21 @@ impl Mixdown {
         if self.buffers.len() < tracks {
             self.buffers.resize_with(tracks, Vec::new);
         }
+
         if self.sides.len() < tracks {
             self.sides.resize_with(tracks, Vec::new);
         }
+
         for buffer in self.buffers.iter_mut().take(tracks).chain(self.sides.iter_mut().take(tracks)) {
             if buffer.len() < frames {
                 buffer.resize(frames, [0.0; 2]);
             }
         }
+
         if self.pre.len() < frames {
             self.pre.resize(frames, [0.0; 2]);
         }
+
         if self.sink.len() < frames {
             self.sink.resize(frames, [0.0; 2]);
         }
@@ -561,9 +582,11 @@ impl Mixdown {
 
     pub fn ready_for(&mut self, project: &Project, pos: Frames, round: Round, racks: Option<&dyn Chains>) -> usize {
         self.round = round;
+
         if !self.same_shape(project, racks) {
             self.work_out_order(project, racks);
         }
+
         if !self.ordered || self.carried_on(pos) {
             return 0;
         }
@@ -584,15 +607,18 @@ impl Mixdown {
         let len = block.max(1);
         self.round = round;
         self.room_for(project.tracks.len(), len);
+
         if !self.same_shape(project, racks.as_deref()) {
             self.work_out_order(project, racks.as_deref());
         }
+
         if !self.ordered {
             return;
         }
         let hurried = std::mem::replace(&mut self.hurry, false);
         let all_of_it = prime(project, pos, len, only, self, racks, stop);
         self.hurry = hurried;
+
         if !all_of_it {
             self.next = None;
             return;
@@ -625,19 +651,23 @@ pub fn mix_tracks_metered(
 ) {
     let len = out.len();
     let count = project.tracks.len();
+
     if let Some(racks) = chains.as_deref_mut() {
         if !project.envelopes.is_empty() {
             turn_knobs(project, pos, racks);
         }
     }
     scratch.room_for(count, len);
+
     if !scratch.same_shape(project, chains.as_deref()) {
         scratch.work_out_order(project, chains.as_deref());
     }
+
     if !scratch.ordered {
         out.fill([0.0; 2]);
         return;
     }
+
     if len > 0 && !scratch.carried_on(pos) {
         prime(project, pos, len, only, scratch, chains.as_deref_mut(), None);
     }
@@ -660,6 +690,7 @@ fn prime(
         true => wanted.min(len),
         false => wanted,
     };
+
     while left > 0 {
         if stop.is_some_and(|asked| asked.load(Ordering::Relaxed)) {
             return false;
@@ -687,10 +718,12 @@ fn run(
     let len = out.len();
     let pos = at.max(0) as Frames;
     let soloing = only.is_none() && project.any_solo();
+
     for (index, track) in project.tracks.iter().enumerate() {
         scratch.sides[index][..len].fill([0.0; 2]);
         let buffer = &mut scratch.buffers[index][..len];
         buffer.fill([0.0; 2]);
+
         if soloing && !project.heard_in_solo(track.id) {
             continue;
         }
@@ -698,22 +731,29 @@ fn run(
         lay_reading(project, track, read, buffer, scratch.round, only, chains.as_deref_mut(), &mut scratch.apart);
     }
     let in_waves = chains.as_deref().is_some_and(|racks| racks.whole_waves_at_once());
+
     for wave in 0..scratch.waves.len() {
         let (wave_from, wave_to) = scratch.waves[wave];
+
         if in_waves {
             note_peaks_at(MeterPoint::PreFx, peaks.as_deref_mut(), scratch, wave_from, wave_to, len);
+
             if let Some(racks) = chains.as_deref_mut() {
                 run_a_wave(project, scratch, racks, wave_from, wave_to, len);
             }
         }
+
         for step in wave_from..wave_to {
             let index = scratch.index[step];
+
             if index == usize::MAX {
                 continue;
             }
             let track = &project.tracks[index];
+
             if !in_waves {
                 note_peaks_at(MeterPoint::PreFx, peaks.as_deref_mut(), scratch, step, step + 1, len);
+
                 if let Some(racks) = chains.as_deref_mut() {
                     if !track.fx.is_empty() {
                         let (mains, sides) = (&mut scratch.buffers, &scratch.sides);
@@ -724,6 +764,7 @@ fn run(
             note_peaks_at(MeterPoint::PostFx, peaks.as_deref_mut(), scratch, step, step + 1, len);
             let silent = track.muted && only.is_none();
             let keep_pre = track.sends.iter().any(|send| send.pre_fader);
+
             if keep_pre {
                 scratch.pre[..len].copy_from_slice(&scratch.buffers[index][..len]);
             }
@@ -737,6 +778,7 @@ fn run(
             let pan_closes = automated(project, pan_target, pos + len as Frames, track.pan);
             let pan_ramp = (pan_closes - pan_opens) / len.max(1) as f32;
             let (mut left, mut right) = pan_gains(pan_opens);
+
             for (i, frame) in scratch.buffers[index][..len].iter_mut().enumerate() {
                 if pan_ramp != 0.0 {
                     (left, right) = pan_gains(pan_opens + pan_ramp * (i + 1) as f32);
@@ -747,6 +789,7 @@ fn run(
             }
             note_peaks_at(MeterPoint::PostFader, peaks.as_deref_mut(), scratch, step, step + 1, len);
             let first = scratch.feed[index];
+
             for (which, send) in track.sends.iter().enumerate() {
                 let Some(target) = project.tracks.iter().position(|t| t.id == send.to) else {
                     continue;
@@ -757,6 +800,7 @@ fn run(
                 let send_ramp = (send_closes - send_opens) / len.max(1) as f32;
                 let Mixdown { buffers, sides, pre, lines, .. } = &mut *scratch;
                 let line = &mut lines[first + 1 + which];
+
                 for i in 0..len {
                     let from = if send.pre_fader { pre[i] } else { buffers[index][i] };
                     let carried = line.step(from);
@@ -770,6 +814,7 @@ fn run(
                 Some(target) => {
                     let Mixdown { buffers, lines, .. } = &mut *scratch;
                     let line = &mut lines[first];
+
                     for i in 0..len {
                         let carried = line.step(buffers[index][i]);
                         let dest = &mut buffers[target][i];
@@ -780,6 +825,7 @@ fn run(
                 None => {
                     let Mixdown { buffers, lines, .. } = &mut *scratch;
                     let line = &mut lines[first];
+
                     for (i, dest) in out.iter_mut().enumerate().take(len) {
                         let carried = line.step(buffers[index][i]);
                         dest[0] += carried[0];
@@ -795,6 +841,7 @@ fn note_peaks_at(point: MeterPoint, peaks: Option<&mut [TrackPeaks]>, scratch: &
     let Some(peaks) = peaks else {
         return;
     };
+
     for step in from..to {
         let index = scratch.index[step];
         let Some(slot) = peaks.get_mut(index) else {
@@ -817,17 +864,21 @@ fn run_a_wave(
     len: usize,
 ) {
     scratch.wanted.clear();
+
     for step in wave_from..wave_to {
         let index = scratch.index[step];
+
         if index != usize::MAX && !project.tracks[index].fx.is_empty() {
             scratch.wanted.push(index);
         }
     }
+
     if scratch.wanted.is_empty() {
         return;
     }
     let Mixdown { buffers, sides, wanted, .. } = scratch;
     let mut jobs: Vec<Job<'_>> = Vec::with_capacity(wanted.len());
+
     for (index, buffer) in buffers.iter_mut().enumerate() {
         if !wanted.contains(&index) {
             continue;
@@ -856,18 +907,22 @@ fn lay_reading(
     apart: &mut Vec<[f32; 2]>,
 ) {
     let len = buffer.len();
+
     if let Some((from, to)) = round.filter(|(from, to)| to > from) {
         let span = (to - from) as i64;
         let mut at = from as i64 + (read - from as i64).rem_euclid(span);
         let mut done = 0;
+
         while done < len {
             let part = (len - done).min((to as i64 - at) as usize);
             lay_clips(project, track, at as Frames, &mut buffer[done..done + part], only, chains.as_deref_mut(), apart);
             done += part;
             at = from as i64;
         }
+
         return;
     }
+
     if read + len as i64 <= 0 {
         return;
     }
@@ -890,6 +945,7 @@ fn lay_clips(
     apart: &mut Vec<[f32; 2]>,
 ) {
     let rate = project.rate;
+
     for clip in &track.clips {
         let ahead = match chains.as_deref() {
             Some(racks) if !clip.fx.is_empty() => racks.clip_latency(clip.id) as Frames,
@@ -906,6 +962,7 @@ fn lay_clips(
             true => clip.end() + CLIP_CHAIN_TAIL_SECONDS * rate as Frames,
             false => clip.end(),
         };
+
         if silenced || rings_until <= pos || clip.start >= end {
             continue;
         }
@@ -918,6 +975,7 @@ fn lay_clips(
             false => ((to - from) as usize).min(source.len() - source_from),
         };
         let gain = clip_automated(project, crate::envelope::Target::ClipGain(clip.id), pos, clip.start, clip.gain);
+
         if own {
             apart.clear();
             apart.resize(out.len(), [0.0; 2]);
@@ -927,6 +985,7 @@ fn lay_clips(
             false => &mut out[(from - pos) as usize..][..count],
         };
         let first = from - clip.start;
+
         if let Some(notes) = &clip.notes {
             play_notes(track.instrument, track.sample.as_deref().map(|sample| &sample.frames[..]), notes, clip, first, target, rate);
         } else if clip.waiting_for_stretch() {
@@ -946,10 +1005,12 @@ fn lay_clips(
             first + fade_out_from as Frames,
         );
         }
+
         if own {
             if let Some(racks) = chains.as_deref_mut() {
                 racks.process_clip_at(clip.id, apart, pos);
             }
+
             for (into, from) in out.iter_mut().zip(apart.iter()) {
                 into[0] += from[0];
                 into[1] += from[1];
@@ -962,16 +1023,19 @@ fn play_notes(instrument: Instrument, sample: Option<&[[f32; 2]]>, notes: &[Note
     let window_from = clip.offset + first;
     let window_to = window_from + target.len() as Frames;
     let content_end = clip.offset + clip.len;
+
     for note in notes {
         if note.start >= window_to {
             break;
         }
         let tail = instrument.tail_for(note, rate, sample);
+
         if note.start >= content_end || note.end() + tail <= window_from {
             continue;
         }
         let from = note.start.max(window_from);
         let to = (note.end() + tail).min(window_to);
+
         if to <= from {
             continue;
         }
@@ -984,6 +1048,7 @@ fn play_notes(instrument: Instrument, sample: Option<&[[f32; 2]]>, notes: &[Note
 
 fn mix(target: &mut [[f32; 2]], audio: &[[f32; 2]], gain: f32) -> f32 {
     let mut top = 0.0f32;
+
     for (o, s) in target.iter_mut().zip(audio) {
         let (l, r) = (s[0] * gain, s[1] * gain);
         o[0] += l;
@@ -998,8 +1063,10 @@ const STRETCH_PREVIEW_CHUNK: usize = 256;
 fn play_while_stretching(clip: &Clip, first: Frames, target: &mut [[f32; 2]], gain: f32) {
     let mut chunk = [[0.0f32; 2]; STRETCH_PREVIEW_CHUNK];
     let mut done = 0;
+
     while done < target.len() {
         let many = (target.len() - done).min(STRETCH_PREVIEW_CHUNK);
+
         for (i, frame) in chunk[..many].iter_mut().enumerate() {
             let at = clip.offset as f64 / clip.stretch + (first + (done + i) as Frames) as f64;
             *frame = sampled_at(&clip.source.frames, at);
@@ -1020,6 +1087,7 @@ fn sampled_at(frames: &[[f32; 2]], at: f64) -> [f32; 2] {
 
 fn mix_faded(target: &mut [[f32; 2]], audio: &[[f32; 2]], gain: f32, clip: &Clip, first: Frames) -> f32 {
     let mut top = 0.0f32;
+
     for (i, (o, s)) in target.iter_mut().zip(audio).enumerate() {
         let level = gain * clip.fade_level(first + i as Frames);
         let (l, r) = (s[0] * level, s[1] * level);
@@ -1227,6 +1295,7 @@ mod tests {
                 return;
             }
             self.ran += 1;
+
             for frame in audio.iter_mut() {
                 frame[0] *= 2.0;
                 frame[1] *= 2.0;
@@ -1291,6 +1360,7 @@ mod tests {
         let mut racks = ClipEcho { held: vec![[0.0; 2]; 500], at: 0 };
         let mut scratch = Mixdown::default();
         let mut heard = Vec::new();
+
         for block in 0..8 {
             let mut out = vec![[0.0; 2]; 256];
             mix_tracks_metered(&p, block * 256, &mut out, None, None, &mut scratch, Some(&mut racks));
@@ -1355,6 +1425,7 @@ mod tests {
             }
             self.heard = side.iter().fold(0.0f32, |most, frame| most.max(frame[0].abs()));
             let duck = 1.0 - self.heard.min(1.0);
+
             for frame in audio.iter_mut() {
                 frame[0] *= duck;
                 frame[1] *= duck;
@@ -1404,6 +1475,7 @@ mod tests {
             }
             self.held.resize(self.by, [0.0; 2]);
             let mut out = Vec::with_capacity(audio.len());
+
             for frame in audio.iter() {
                 self.held.push(*frame);
                 out.push(self.held.remove(0));
@@ -1464,6 +1536,7 @@ mod tests {
     impl Chains for Doubler {
         fn process(&mut self, track: TrackId, audio: &mut [[f32; 2]]) {
             self.seen.push(track);
+
             for frame in audio.iter_mut() {
                 frame[0] *= 2.0;
                 frame[1] *= 2.0;
@@ -1489,6 +1562,7 @@ mod tests {
         fn process_with(&mut self, track: TrackId, audio: &mut [[f32; 2]], side: &[[f32; 2]]) {
             self.seen.push(track);
             let tint = 1.0 + track.0 as f32 / 8.0;
+
             for (at, frame) in audio.iter_mut().enumerate() {
                 let from_the_side = side.get(at).map(|one| one[0]).unwrap_or(0.0);
                 frame[0] = frame[0] * tint + from_the_side;
@@ -1512,6 +1586,7 @@ mod tests {
         p.apply(Command::SetSendGain { from: vox, to: verb, gain: 0.7 }).unwrap();
         p.apply(Command::AddSend { from: beat, to: verb }).unwrap();
         p.apply(Command::SetSendSidechain { from: beat, to: verb, sidechain: true }).unwrap();
+
         for track in [bus, verb, vox, beat] {
             let fx = crate::model::Fx {
                 mix: 1.0,
@@ -1531,6 +1606,7 @@ mod tests {
     fn handing_a_whole_wave_over_at_once_sounds_the_same_as_one_track_at_a_time() {
         let p = a_song_of_groups_and_sends();
         let mut both = Vec::new();
+
         for in_waves in [false, true] {
             let mut racks = Colouring { in_waves, seen: Vec::new() };
             let mut out = vec![[0.0; 2]; 32];
@@ -1548,9 +1624,11 @@ mod tests {
         let p = a_song_of_groups_and_sends();
         let mut scratch = Mixdown::default();
         scratch.work_out_order(&p, None);
+
         for (from, to) in scratch.waves.clone() {
             for step in from..to {
                 let one = p.tracks.iter().find(|t| t.id == scratch.order[step]).expect("the track is there");
+
                 for other in from..to {
                     let them = scratch.order[other];
                     assert_ne!(one.parent, Some(them), "a child sits in its parent's wave");
@@ -1577,6 +1655,7 @@ mod tests {
 
     fn a_song_of_many_plain_tracks(how_many: usize) -> Project {
         let mut p = Project::new(48_000);
+
         for _ in 0..how_many {
             let one = track(&mut p);
             flat(&mut p, one, 0.1, 64);
@@ -1611,6 +1690,7 @@ mod tests {
         let mut p = a_song_of_many_plain_tracks(100);
         let bus = track(&mut p);
         let under: Vec<TrackId> = p.tracks.iter().take(100).map(|one| one.id).collect();
+
         for one in under {
             p.apply(Command::SetTrackParent { track: one, parent: Some(bus) }).unwrap();
         }
@@ -1672,9 +1752,11 @@ mod tests {
         clip(&mut p, t, counting(1000), 37);
         clip(&mut p, t, counting(300), 500);
         let reference = whole(&p, 1200);
+
         for block in [1, 7, 64, 480, 1200] {
             let mut pieces = Vec::new();
             let mut pos = 0;
+
             while pos < 1200 {
                 let n = block.min(1200 - pos);
                 let mut out = vec![[0.0; 2]; n];
@@ -1730,9 +1812,11 @@ mod tests {
         assert_eq!(out[799], [1.0, 1.0]);
         assert_eq!(out[900], [0.495, 0.495]);
         assert_eq!(out[999], [0.0, 0.0]);
+
         for block in [1, 7, 64, 333] {
             let mut pieces = Vec::new();
             let mut pos = 0;
+
             while pos < 1000 {
                 let n = block.min(1000 - pos);
                 let mut part = vec![[0.0; 2]; n];
@@ -1880,12 +1964,14 @@ mod tests {
     impl Chains for Lookahead {
         fn process_with(&mut self, track: TrackId, audio: &mut [[f32; 2]], side: &[[f32; 2]]) {
             self.frames += audio.len();
+
             if self.peek == Some(track) {
                 for (at, frame) in audio.iter().enumerate() {
                     if frame[0].abs() > 0.5 {
                         self.audio_at.push(self.seen + at);
                     }
                 }
+
                 for (at, frame) in side.iter().enumerate() {
                     if frame[0].abs() > 0.5 {
                         self.side_at.push(self.seen + at);
@@ -1894,10 +1980,12 @@ mod tests {
                 self.seen += audio.len();
             }
             let by = self.latency(track);
+
             if by == 0 {
                 return;
             }
             let held = self.line(track, by);
+
             for frame in audio.iter_mut() {
                 held.push(*frame);
                 *frame = held.remove(0);
@@ -1937,6 +2025,7 @@ mod tests {
         let mut scratch = Mixdown::default();
         let mut all = vec![[0.0; 2]; frames];
         let mut pos = 0;
+
         while pos < frames {
             let count = block.min(frames - pos);
             mix_tracks_metered(p, pos as Frames, &mut all[pos..pos + count], None, None, &mut scratch, Some(&mut racks));
@@ -1974,6 +2063,7 @@ mod tests {
         p.apply(Command::SetTrackParent { track: bus, parent: Some(busb) }).unwrap();
         p.apply(Command::AddSend { from: bus, to: parallel }).unwrap();
         p.apply(Command::SetSendGain { from: bus, to: parallel, gain: 1.0 }).unwrap();
+
         for one in [busb, parallel, bus] {
             fx(&mut p, one);
         }
@@ -1993,6 +2083,7 @@ mod tests {
         clip(&mut p, vox, counting(600), 100);
         p.apply(Command::AddSend { from: vox, to: verb }).unwrap();
         p.apply(Command::SetSendGain { from: vox, to: verb, gain: 1.0 }).unwrap();
+
         for one in [verb, vox] {
             fx(&mut p, one);
         }
@@ -2013,6 +2104,7 @@ mod tests {
         p.apply(Command::SetSendGain { from: vox, to: verb, gain: 1.0 }).unwrap();
         p.apply(Command::SetSendPreFader { from: vox, to: verb, pre_fader: true }).unwrap();
         p.apply(Command::SetTrackGain { track: vox, gain: 0.5 }).unwrap();
+
         for one in [verb, vox] {
             fx(&mut p, one);
         }
@@ -2033,6 +2125,7 @@ mod tests {
         clip(&mut p, plain, counting(600), 100);
         p.apply(Command::SetTrackParent { track: middle, parent: Some(outer) }).unwrap();
         p.apply(Command::SetTrackParent { track: inner, parent: Some(middle) }).unwrap();
+
         for one in [outer, middle, inner] {
             fx(&mut p, one);
         }
@@ -2080,6 +2173,7 @@ mod tests {
         racks.peek = Some(beat);
         let mut scratch = Mixdown::default();
         let mut out = vec![[0.0; 2]; 64];
+
         for pos in 0..20 {
             mix_tracks_metered(&p, pos * 64, &mut out, None, None, &mut scratch, Some(&mut racks));
         }
@@ -2115,11 +2209,13 @@ mod tests {
         p.apply(Command::SetTrackParent { track: bus, parent: Some(busb) }).unwrap();
         p.apply(Command::AddSend { from: bus, to: parallel }).unwrap();
         p.apply(Command::AddSend { from: bus, to: verb }).unwrap();
+
         for one in [busb, parallel, bus, verb] {
             fx(&mut p, one);
         }
         let lags = [(busb, 48), (parallel, 547), (bus, 31), (verb, 200)];
         let reference = mixed(&p, &lags, 2000, 2000);
+
         for block in [1, 7, 64, 480] {
             assert_eq!(mixed(&p, &lags, 2000, block), reference, "block size {block}");
         }
@@ -2132,6 +2228,7 @@ mod tests {
         let verb = track(&mut p);
         fx(&mut p, verb);
         lags.push((verb, 4_096));
+
         for _ in 0..3 {
             let bus = track(&mut p);
             let vox = track(&mut p);
@@ -2150,6 +2247,7 @@ mod tests {
         let mut racks = Lookahead::with(&lags);
         let mut scratch = Mixdown::default();
         let mut out = vec![[0.0; 2]; 512];
+
         for block in 0..7 {
             mix_tracks_metered(&p, block * 512, &mut out, None, None, &mut scratch, Some(&mut racks));
         }
@@ -2173,6 +2271,7 @@ mod tests {
         let mut racks = Lookahead::with(&lags);
         let mut scratch = Mixdown::default();
         let mut out = vec![[0.0; 2]; 512];
+
         for block in 0..8 {
             mix_tracks_metered(&p, block * 512, &mut out, None, None, &mut scratch, Some(&mut racks));
         }
@@ -2199,11 +2298,13 @@ mod tests {
         scratch.get_ready(p, from, round, None, block, Some(&mut racks), None);
         let mut pos = from;
         let mut done = 0;
+
         while done < all.len() {
             let count = block.min(all.len() - done).min((to - pos) as usize);
             mix_tracks_metered(p, pos, &mut all[done..done + count], None, None, &mut scratch, Some(&mut racks));
             done += count;
             pos += count as Frames;
+
             if pos == to {
                 pos = from;
             }
@@ -2234,6 +2335,7 @@ mod tests {
         let mut out = vec![[0.0; 2]; 512];
         scratch.get_ready(&p, from, round, None, 512, Some(&mut racks), None);
         let mut pos = from;
+
         while pos + 512 < to {
             assert_eq!(scratch.ready_for(&p, pos, round, Some(&racks)), 0, "the mix wanted a pre-roll at {pos}");
             mix_tracks_metered(&p, pos, &mut out, None, None, &mut scratch, Some(&mut racks));
@@ -2259,6 +2361,7 @@ mod tests {
         let mut scratch = Mixdown::default();
         scratch.hurries();
         let mut out = vec![[0.0; 2]; 1_024];
+
         for block in 0..8 {
             mix_tracks_metered(&p, block * 512, &mut out[..512], None, None, &mut scratch, Some(&mut racks));
         }
@@ -2276,6 +2379,7 @@ mod tests {
         let mut scratch = Mixdown::default();
         scratch.hurries();
         let mut out = vec![[0.0; 2]; 512];
+
         for block in 0..8 {
             mix_tracks_metered(&p, block * 512, &mut out, None, None, &mut scratch, Some(&mut racks));
         }
@@ -2294,6 +2398,7 @@ mod tests {
         let bus = track(&mut p);
         let vox = track(&mut p);
         p.apply(Command::SetTrackParent { track: vox, parent: Some(bus) }).unwrap();
+
         for one in [bus, vox] {
             fx(&mut p, one);
         }
@@ -2563,6 +2668,7 @@ fn below(project: &Project, track: &Track, racks: &dyn Chains, depth: usize) -> 
         Some(parent) => lag_to_master(project, parent, racks, depth + 1),
         None => 0,
     };
+
     for send in &track.sends {
         most = most.max(lag_to_master(project, send.to, racks, depth + 1));
     }
@@ -2645,6 +2751,7 @@ mod note_tests {
         let (mut project, clip) = song(Instrument::default(), notes);
         let whole = heard(&project, 60_000);
         let mut pieces = vec![[0.0f32; 2]; 60_000];
+
         for (n, part) in pieces.chunks_mut(1000).enumerate() {
             render(&project, (n * 1000) as Frames, part);
         }

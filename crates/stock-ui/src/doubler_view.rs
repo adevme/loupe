@@ -60,6 +60,7 @@ impl canvas::Program<Change> for Spread<'_> {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
         let look = self.editor.look;
         let size = bounds.size();
+
         if !crate::kit::roomy(size) {
             return Vec::new();
         }
@@ -75,11 +76,13 @@ impl canvas::Program<Change> for Spread<'_> {
         let top = INSET + TOP_GAP;
         let tall = (size.height - top - INSET - 24.0).max(1.0);
         let x_at = |side: f32| left + span / 2.0 * (1.0 + side);
+
         for (at, label) in SIDE_LABELS.iter().enumerate() {
             let x = x_at(at as f32 - 1.0);
             frame.fill_rectangle(Point::new(x.round(), top), Size::new(1.0, tall), if at == 1 { look.grid_strong } else { look.grid });
             put_text_in(&mut frame, label, Point::new(x, INSET + 10.0), 9.5, look.text_dim, (0.5, 0.0), MEDIUM);
         }
+
         for step in 0..=3 {
             let ms = WIDEST_MS * step as f32 / 3.0;
             let y = top + tall * ms / WIDEST_MS;
@@ -90,6 +93,7 @@ impl canvas::Program<Change> for Spread<'_> {
         frame.fill(&Path::circle(singer, DOT * 2.2), fade(look.text, 0.08));
         frame.fill(&Path::circle(singer, DOT * 1.3), look.text);
         put_text_in(&mut frame, "YOU", Point::new(singer.x + DOT * 2.0 + 4.0, top), 9.5, look.text_dim, (0.0, 0.5), MEDIUM);
+
         for which in 0..voices {
             let lean = match voices {
                 1 => 0.0,

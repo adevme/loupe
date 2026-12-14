@@ -104,10 +104,12 @@ pub fn borrow(engine: &mut Engine, holder: &mut Lending<Box<dyn Chains>>) -> Opt
     if let Some(racks) = holder.take() {
         return Some(racks);
     }
+
     if !holder.is_out() {
         return None;
     }
     engine.drop_chains();
+
     for _ in 0..WAIT_FOR_CHAINS {
         if let Some(got) = engine.chains_back() {
             return Some(holder.came_back(got));
@@ -121,6 +123,7 @@ pub fn borrow_or_make(engine: &mut Engine, holder: &mut Lending<Box<dyn Chains>>
     if let Some(racks) = borrow(engine, holder) {
         return Some(racks);
     }
+
     if holder.is_out() {
         return None;
     }
@@ -146,6 +149,7 @@ pub struct Falls {
 impl Falls {
     fn mouth(&self) -> Producer<Notice> {
         let (mouth, ear) = RingBuffer::new(FALLS_HELD);
+
         if let Ok(mut heard) = self.heard.lock() {
             heard.push(ear);
         }
@@ -155,9 +159,11 @@ impl Falls {
     pub fn take(&self) -> Vec<Fell> {
         let mut fresh = Vec::new();
         let Ok(mut heard) = self.heard.try_lock() else { return fresh };
+
         for ear in heard.iter_mut() {
             while let Ok((spot, mut fallen)) = ear.pop() {
                 fallen.put_down();
+
                 if fallen.crashed {
                     fresh.push(Fell { spot, name: fallen.name, why: fallen.why });
                 }
@@ -243,6 +249,7 @@ impl Racks {
     fn through_track(&mut self, track: TrackId, audio: &mut [[f32; 2]], side: &[[f32; 2]], run: RunRack) {
         let Self { chains, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = chains.get_mut(&track) else { return };
+
         if rack.is_empty() {
             return;
         }
@@ -251,6 +258,7 @@ impl Racks {
         scratch.extend_from_slice(audio);
         run(rack, scratch, side);
         note_plugin_time(spent_in_plugins, began);
+
         if rack.has_fallen() {
             tell_falls(mouth, rack, |slot| Spot::Track(track, slot));
         }
@@ -303,6 +311,7 @@ impl Racks {
 
     fn keep_time(&mut self) {
         let on_time = !self.off_the_audio_thread;
+
         for rack in self.chains.values_mut().chain(self.clips.values_mut()).chain(self.master.iter_mut()).chain(self.monitor.iter_mut()) {
             rack.keep_time(on_time);
         }
@@ -330,6 +339,7 @@ impl Racks {
     fn run_a_whole_wave(&mut self, jobs: &mut [loupe_engine::Job<'_>]) {
         self.send_the_wave_round(jobs);
         let Self { chains, mouth, .. } = self;
+
         for (id, rack) in chains.iter_mut() {
             tell_falls(mouth, rack, |slot| Spot::Track(*id, slot));
         }
@@ -339,20 +349,24 @@ impl Racks {
         let Self { chains, crew, waves, tracks_in_waves, .. } = self;
         let mut spare: Vec<&mut loupe_engine::Job<'_>> = jobs.iter_mut().collect();
         let mut pairs: Vec<(&mut Rack, &mut loupe_engine::Job<'_>)> = Vec::with_capacity(spare.len());
+
         for (id, rack) in chains.iter_mut() {
             if rack.is_empty() {
                 continue;
             }
+
             if let Some(at) = spare.iter().position(|job| job.track == *id) {
                 pairs.push((rack, spare.swap_remove(at)));
             }
         }
         waves.fetch_add(1, Ordering::Relaxed);
         tracks_in_waves.fetch_add(pairs.len() as u64, Ordering::Relaxed);
+
         if pairs.len() < 2 {
             for (rack, job) in pairs {
                 run_one(rack, job);
             }
+
             return;
         }
         let clock = Instant::now();
@@ -365,10 +379,12 @@ impl Racks {
 
     fn word_about_the_ceiling(&mut self) -> Option<String> {
         let held_back = self.held_back();
+
         if held_back == self.said_held_back {
             return None;
         }
         self.said_held_back = held_back;
+
         if held_back == 0 {
             return None;
         }
@@ -389,20 +405,24 @@ impl Racks {
             return self.everything_leaving();
         }
         let mut going = Vec::new();
+
         if project.master_fx.is_empty() {
             going.extend(self.master.take());
         }
+
         if project.monitor_fx.is_empty() {
             going.extend(self.monitor.take());
         }
         let staying: Vec<TrackId> = project.tracks.iter().filter(|track| !track.fx.is_empty()).map(|track| track.id).collect();
         let tracks: Vec<TrackId> = self.chains.keys().copied().filter(|id| !staying.contains(id)).collect();
+
         for track in tracks {
             going.extend(self.chains.remove(&track));
         }
         let kept: Vec<ClipId> =
             project.tracks.iter().flat_map(|track| track.clips.iter()).filter(|clip| !clip.fx.is_empty()).map(|clip| clip.id).collect();
         let clips: Vec<ClipId> = self.clips.keys().copied().filter(|id| !kept.contains(id)).collect();
+
         for clip in clips {
             going.extend(self.clips.remove(&clip));
         }
@@ -412,12 +432,15 @@ impl Racks {
     fn settle(&mut self, project: &Project) -> Vec<String> {
         let going = self.who_is_leaving(project);
         let_them_go(going);
+
         if self.off.load(Ordering::Relaxed) {
             self.said_held_back = 0;
             self.publish();
+
             return Vec::new();
         }
         let mut troubles = Vec::new();
+
         if !project.master_fx.is_empty() {
             let want: Vec<_> = project.master_fx.iter().map(wanted_from).collect();
             let fresh = self.a_new_rack();
@@ -425,6 +448,7 @@ impl Racks {
             troubles.extend(rack.reconcile(&want));
             rack.bypass_chain(!project.all_fx_on || !project.master_fx_on);
         }
+
         if !project.monitor_fx.is_empty() {
             let want: Vec<_> = project.monitor_fx.iter().map(wanted_from).collect();
             let fresh = self.a_new_rack();
@@ -432,6 +456,7 @@ impl Racks {
             troubles.extend(rack.reconcile(&want));
             rack.bypass_chain(!project.all_fx_on || !project.monitor_fx_on);
         }
+
         for track in &project.tracks {
             if track.fx.is_empty() {
                 continue;
@@ -457,6 +482,7 @@ impl Racks {
             troubles.extend(rack.reconcile(&want));
             rack.bypass_chain(!project.all_fx_on || !track.fx_on);
         }
+
         for track in &project.tracks {
             for clip in &track.clips {
                 if clip.fx.is_empty() {
@@ -484,6 +510,7 @@ impl Racks {
         }
         self.publish();
         self.gather();
+
         if let Some(word) = self.word_about_the_ceiling() {
             troubles.insert(0, word);
         }
@@ -496,14 +523,17 @@ impl Racks {
                 tell_falls(&mut self.mouth, rack, |slot| Spot::Track(*id, slot));
             }
         }
+
         for (id, rack) in self.clips.iter_mut() {
             if rack.has_fallen() {
                 tell_falls(&mut self.mouth, rack, |slot| Spot::Clip(*id, slot));
             }
         }
+
         if let Some(rack) = self.master.as_mut().filter(|rack| rack.has_fallen()) {
             tell_falls(&mut self.mouth, rack, Spot::Master);
         }
+
         if let Some(rack) = self.monitor.as_mut().filter(|rack| rack.has_fallen()) {
             tell_falls(&mut self.mouth, rack, Spot::Monitor);
         }
@@ -513,11 +543,13 @@ impl Racks {
         for rack in self.chains.values_mut().chain(self.clips.values_mut()).chain(self.master.iter_mut()).chain(self.monitor.iter_mut()) {
             let _ = rack.open_waiting();
         }
+
         for rack in self.clips.values_mut() {
             let region = rack.region().cloned();
             let _ = rack.follow_region(region);
         }
         let mut found: Vec<(Spot, Peek)> = Vec::new();
+
         for (id, rack) in self.chains.iter_mut() {
             for slot in 0..rack.len() {
                 let knobs = rack.knobs(slot);
@@ -533,6 +565,7 @@ impl Racks {
 
             }
         }
+
         for (id, rack) in self.clips.iter_mut() {
             for slot in 0..rack.len() {
                 let knobs = rack.knobs(slot);
@@ -548,6 +581,7 @@ impl Racks {
 
             }
         }
+
         if let Some(rack) = self.master.as_mut() {
             for slot in 0..rack.len() {
                 let knobs = rack.knobs(slot);
@@ -563,6 +597,7 @@ impl Racks {
 
             }
         }
+
         if let Some(rack) = self.monitor.as_mut() {
             for slot in 0..rack.len() {
                 let knobs = rack.knobs(slot);
@@ -582,6 +617,7 @@ impl Racks {
 
     fn problems(&self) -> Vec<(TrackId, String, String)> {
         let mut out = Vec::new();
+
         for (id, rack) in &self.chains {
             for slot in rack.slots() {
                 if let Some(why) = &slot.trouble {
@@ -606,6 +642,7 @@ impl Chains for Racks {
             Touched::Master(slot) => (self.master.as_mut(), slot),
             Touched::Monitor(slot) => (self.monitor.as_mut(), slot),
         };
+
         if let Some(rack) = rack {
             rack.show_on_time(slot, named);
         }
@@ -632,6 +669,7 @@ impl Chains for Racks {
     fn plugins_touched(&mut self) -> Vec<Touched> {
         let mut found = Vec::new();
         let tracks: Vec<TrackId> = self.chains.keys().copied().collect();
+
         for track in tracks {
             if let Some(rack) = self.chains.get_mut(&track) {
                 for slot in 0..rack.len() {
@@ -642,6 +680,7 @@ impl Chains for Racks {
             }
         }
         let clips: Vec<ClipId> = self.clips.keys().copied().collect();
+
         for clip in clips {
             if let Some(rack) = self.clips.get_mut(&clip) {
                 for slot in 0..rack.len() {
@@ -651,6 +690,7 @@ impl Chains for Racks {
                 }
             }
         }
+
         if let Some(rack) = self.master.as_mut() {
             for slot in 0..rack.len() {
                 if rack.was_touched(slot) {
@@ -658,6 +698,7 @@ impl Chains for Racks {
                 }
             }
         }
+
         if let Some(rack) = self.monitor.as_mut() {
             for slot in 0..rack.len() {
                 if rack.was_touched(slot) {
@@ -764,6 +805,7 @@ impl Chains for Racks {
     fn process_clip(&mut self, clip: ClipId, audio: &mut [[f32; 2]]) {
         let Self { clips, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = clips.get_mut(&clip) else { return };
+
         if rack.is_empty() {
             return;
         }
@@ -772,6 +814,7 @@ impl Chains for Racks {
         scratch.extend_from_slice(audio);
         rack.process(scratch);
         note_plugin_time(spent_in_plugins, began);
+
         if rack.has_fallen() {
             tell_falls(mouth, rack, |slot| Spot::Clip(clip, slot));
         }
@@ -782,6 +825,7 @@ impl Chains for Racks {
     fn process_clip_at(&mut self, clip: ClipId, audio: &mut [[f32; 2]], at: loupe_engine::Frames) {
         let Self { clips, scratch, spent_in_plugins, .. } = self;
         let Some(rack) = clips.get_mut(&clip) else { return };
+
         if rack.is_empty() {
             return;
         }
@@ -871,6 +915,7 @@ impl Chains for Racks {
         everyone.extend(self.master.iter_mut().map(|rack| (Which::Master, rack)));
         everyone.extend(self.monitor.iter_mut().map(|rack| (Which::Monitor, rack)));
         let mut saved = Saved::default();
+
         for (which, slot, state) in all_at_once(everyone) {
             match which {
                 Which::Track(id) => saved.tracks.push((id, slot, state)),
@@ -921,6 +966,7 @@ impl Chains for Racks {
     fn process_takes(&mut self, track: TrackId, audio: &mut [[f32; 2]]) {
         let Self { chains, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = chains.get_mut(&track) else { return };
+
         if !rack.has_takes() {
             return;
         }
@@ -929,6 +975,7 @@ impl Chains for Racks {
         scratch.extend_from_slice(audio);
         rack.hear_takes(scratch);
         note_plugin_time(spent_in_plugins, began);
+
         if rack.has_fallen() {
             tell_falls(mouth, rack, |slot| Spot::Track(track, slot));
         }
@@ -939,6 +986,7 @@ impl Chains for Racks {
     fn process_monitor(&mut self, audio: &mut [[f32; 2]]) {
         let Self { monitor, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = monitor.as_mut() else { return };
+
         if rack.is_empty() {
             return;
         }
@@ -947,6 +995,7 @@ impl Chains for Racks {
         scratch.extend_from_slice(audio);
         rack.hear_with(scratch, &[]);
         note_plugin_time(spent_in_plugins, began);
+
         if rack.has_fallen() {
             tell_falls(mouth, rack, Spot::Monitor);
         }
@@ -963,6 +1012,7 @@ impl Chains for Racks {
             playing: song.playing,
             recording: song.recording,
         };
+
         for rack in self.chains.values_mut().chain(self.clips.values_mut()).chain(self.master.iter_mut()).chain(self.monitor.iter_mut()) {
             rack.told_the_time(told);
         }
@@ -979,6 +1029,7 @@ impl Chains for Racks {
     fn process_master(&mut self, audio: &mut [[f32; 2]]) {
         let Self { master, scratch, mouth, spent_in_plugins, .. } = self;
         let Some(rack) = master.as_mut() else { return };
+
         if rack.is_empty() {
             return;
         }
@@ -987,6 +1038,7 @@ impl Chains for Racks {
         scratch.extend_from_slice(audio);
         rack.process(scratch);
         note_plugin_time(spent_in_plugins, began);
+
         if rack.has_fallen() {
             tell_falls(mouth, rack, Spot::Master);
         }
@@ -1083,6 +1135,7 @@ mod tests {
 
     fn six_tracks_with_a_stock_plugin() -> Project {
         let mut project = Project::new(48_000);
+
         for at in 0..6 {
             let Ok(Outcome::Track(track)) = project.apply(Command::AddTrack { name: format!("T{at}") }) else {
                 panic!("no track")
@@ -1099,8 +1152,10 @@ mod tests {
     fn a_whole_wave_of_racks_at_once_sounds_like_one_rack_at_a_time() {
         let project = six_tracks_with_a_stock_plugin();
         let mut both = Vec::new();
+
         for at_once in [false, true] {
             let mut racks = racks(false);
+
             if at_once {
                 racks = racks.away_from_the_audio_thread();
             }
@@ -1218,6 +1273,7 @@ mod tests {
         let mut song = vec![[0.0f32; 2]; 512 * 16];
         song[512] = [0.5, 0.5];
         let mut heard = Vec::new();
+
         for block in song.chunks(512) {
             let mut block = block.to_vec();
             racks.process_takes(vox, &mut block);
@@ -1245,6 +1301,7 @@ mod tests {
         held.follow(&project);
         let mut song = vec![[0.0f32; 2]; 512 * 16];
         song[512] = [0.5, 0.5];
+
         for block in song.chunks_mut(512) {
             held.process_with(bus, block, &[]);
         }
@@ -1303,9 +1360,11 @@ mod tests {
         let as_opened = saved(&project);
         let mut racks = racks(true);
         racks.follow(&project);
+
         for (track, slot, state) in racks.harvest() {
             project.apply(Command::SetFxState { track, slot, state }).unwrap();
         }
+
         for (clip, slot, state) in racks.harvest_clips() {
             project.apply(Command::SetClipFxState { clip, slot, state }).unwrap();
         }
@@ -1322,6 +1381,7 @@ mod tests {
         let found = racks.harvest_master();
         assert_eq!(found.len(), 1, "the master rack was not harvested");
         assert!(!found[0].1.is_empty(), "the master plugin saved nothing");
+
         for (slot, state) in found {
             project.apply(Command::SetMasterFxState { slot, state }).unwrap();
         }
@@ -1355,6 +1415,7 @@ mod tests {
         let found = racks.harvest_monitor();
         assert_eq!(found.len(), 1, "the monitoring rack was not harvested");
         assert!(!found[0].1.is_empty(), "the monitoring plugin saved nothing");
+
         for (slot, state) in racks.everything_saved().monitor {
             project.apply(Command::SetMonitorFxState { slot, state }).unwrap();
         }
@@ -1503,16 +1564,19 @@ mod closing_tests {
 
     fn a_song_with_plugins_everywhere() -> Project {
         let mut project = Project::new(48_000);
+
         for at in 0..6 {
             let Ok(Outcome::Track(track)) = project.apply(Command::AddTrack { name: format!("T{at}") }) else { panic!("no track") };
             let source = Arc::new(Source::from_frames("take", vec![[0.1, 0.1]; 4_800]));
             let Ok(Outcome::Clip(clip)) = project.apply(Command::AddClip { track, source, start: 0 }) else { panic!("no clip") };
             project.apply(Command::AddFx { track, fx: plugin(&format!("A{at}")) }).unwrap();
             project.apply(Command::AddFx { track, fx: plugin(&format!("B{at}")) }).unwrap();
+
             if at < 2 {
                 project.apply(Command::AddClipFx { clip, fx: plugin(&format!("C{at}")) }).unwrap();
             }
         }
+
         for at in 0..3 {
             project.apply(Command::AddMasterFx(plugin(&format!("M{at}")))).unwrap();
         }
@@ -1524,6 +1588,7 @@ mod closing_tests {
         racks.host = host.to_path_buf();
         racks.follow(project);
         let gave_up = Instant::now();
+
         while racks.still_opening() {
             assert!(gave_up.elapsed() < Duration::from_secs(120), "the fake hosts never started");
             racks.follow(project);
@@ -1534,6 +1599,7 @@ mod closing_tests {
 
     fn hosts_in(racks: &Racks) -> Vec<u32> {
         let mut out = Vec::new();
+
         for rack in racks.chains.values().chain(racks.clips.values()).chain(racks.master.iter()) {
             out.extend((0..rack.len()).filter_map(|slot| rack.host_pid(slot)));
         }
@@ -1546,6 +1612,7 @@ mod closing_tests {
 
     fn nobody_left(hosts: &[u32]) {
         let gave_up = Instant::now();
+
         while let Some(pid) = hosts.iter().copied().find(|pid| still_about(*pid)) {
             assert!(gave_up.elapsed() < Duration::from_secs(10), "host {pid} was left behind");
             std::thread::sleep(Duration::from_millis(10));
@@ -1638,6 +1705,7 @@ mod touch_tests {
         racks.host = host.to_path_buf();
         racks.follow(project);
         let gave_up = Instant::now();
+
         while racks.still_opening() {
             assert!(gave_up.elapsed() < Duration::from_secs(60), "the fake hosts never started");
             racks.follow(project);
@@ -1790,6 +1858,7 @@ mod timing_tests {
         racks.host = host.to_path_buf();
         racks.follow(project);
         let gave_up = Instant::now();
+
         while racks.still_opening() {
             assert!(gave_up.elapsed() < Duration::from_secs(60), "the fake host never started");
             racks.follow(project);
