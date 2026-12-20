@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use iced::futures::channel::oneshot;
 use iced::widget::{button, column, row, text, Space};
@@ -9,6 +10,13 @@ use crate::{App, Message};
 pub const THIS: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = "https://api.github.com/repos/adevme/loupe/releases/latest";
 const SETUP_PREFIX: &str = "loupe-setup-";
+const CONNECT_WAIT: Duration = Duration::from_secs(15);
+const QUIET_WAIT: Duration = Duration::from_secs(30);
+const MOST_SETUP_BYTES: u64 = 1 << 30;
+
+fn asking(quiet: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout_connect(CONNECT_WAIT).timeout_read(quiet).build()
+}
 
 pub fn parts(version: &str) -> Option<[u64; 3]> {
     let mut pieces = version.trim().trim_start_matches('v').split('.').map(|piece| piece.parse::<u64>().ok());
@@ -38,8 +46,9 @@ pub struct Setup {
     pub sha256: Option<String>,
 }
 
-fn latest_release() -> Result<Option<Update>, String> {
-    let reply = ureq::get(RELEASES)
+fn release_text(from: &str, quiet: Duration) -> Result<String, String> {
+    let reply = asking(quiet)
+        .get(from)
         .set("Accept", "application/vnd.github+json")
         .set("User-Agent", "Loupe")
         .call()
@@ -48,7 +57,11 @@ fn latest_release() -> Result<Option<Update>, String> {
             ureq::Error::Status(code, _) => format!("GitHub answered {code}"),
             other => other.to_string(),
         })?;
-    let body = reply.into_string().map_err(|why| why.to_string())?;
+    reply.into_string().map_err(|why| why.to_string())
+}
+
+fn latest_release() -> Result<Option<Update>, String> {
+    let body = release_text(RELEASES, QUIET_WAIT)?;
     let field = |key: &str| json_text(&body, key);
     let Some(version) = field("tag_name").map(|tag| tag.trim_start_matches('v').to_string()) else {
         return Err("the release has no version".to_string());
@@ -121,21 +134,32 @@ fn safe_name(given: &str) -> String {
 }
 
 fn fetch_setup(setup: &Setup) -> Result<PathBuf, String> {
+    fetch_setup_within(setup, MOST_SETUP_BYTES, QUIET_WAIT)
+}
+
+fn fetch_setup_within(setup: &Setup, most: u64, quiet: Duration) -> Result<PathBuf, String> {
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     let Some(expected) = setup.sha256.as_deref() else {
         return Err("GitHub gave no checksum for the installer, so it was not downloaded".to_string());
     };
-    let reply = ureq::get(&setup.url).set("User-Agent", "Loupe").call().map_err(|why| why.to_string())?;
+    let reply = asking(quiet).get(&setup.url).set("User-Agent", "Loupe").call().map_err(|why| why.to_string())?;
     let file = std::env::temp_dir().join(safe_name(&setup.name));
     let mut out = std::fs::File::create(&file).map_err(|why| why.to_string())?;
     let mut reader = reply.into_reader();
     let mut hasher = Sha256::new();
     let mut chunk = vec![0u8; 1 << 16];
+    let mut kept = 0u64;
     loop {
         let read = reader.read(&mut chunk).map_err(|why| why.to_string())?;
         if read == 0 {
             break;
+        }
+        kept += read as u64;
+        if kept > most {
+            drop(out);
+            let _ = std::fs::remove_file(&file);
+            return Err("the download was far larger than an installer, so it was stopped and deleted".to_string());
         }
         hasher.update(&chunk[..read]);
         out.write_all(&chunk[..read]).map_err(|why| why.to_string())?;
@@ -257,6 +281,44 @@ mod tests {
         assert_eq!(safe_name("C:\\Windows\\System32\\x.exe"), "CWindowsSystem32x.exe");
         assert_eq!(safe_name("..."), "loupe-setup.exe");
         assert_eq!(safe_name(""), "loupe-setup.exe");
+    }
+
+    fn a_server_that(answers: Option<&'static str>) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut asked = [0u8; 1024];
+                let _ = stream.read(&mut asked);
+                match answers {
+                    Some(body) => {
+                        let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                    }
+                    None => std::thread::sleep(Duration::from_secs(20)),
+                }
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_server_that_goes_quiet_does_not_hold_the_check_forever() {
+        let port = a_server_that(None);
+        let began = std::time::Instant::now();
+        let heard = release_text(&format!("http://127.0.0.1:{port}/"), Duration::from_millis(300));
+        assert!(heard.is_err(), "a silent server was heard saying {heard:?}");
+        assert!(began.elapsed() < Duration::from_secs(10), "the check waited {:?}", began.elapsed());
+    }
+
+    #[test]
+    fn a_download_larger_than_an_installer_is_stopped_and_deleted() {
+        let port = a_server_that(Some("far too many bytes"));
+        let name = format!("loupe-setup-too-big-{}.exe", std::process::id());
+        let setup = Setup { name: name.clone(), url: format!("http://127.0.0.1:{port}/{name}"), sha256: Some("00".into()) };
+        let stopped = fetch_setup_within(&setup, 4, Duration::from_secs(5)).unwrap_err();
+        assert!(stopped.contains("larger"), "{stopped}");
+        assert!(!std::env::temp_dir().join(name).exists(), "the oversized download was left behind");
     }
 
     #[test]
