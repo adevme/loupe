@@ -68,7 +68,7 @@ impl App {
         }
         let folder = self.chains_folder();
         let file = folder.join(format!("{name}.{EXTENSION}"));
-        let written = fs::create_dir_all(&folder).and_then(|_| fs::write(&file, chain_text(&chain)));
+        let written = fs::create_dir_all(&folder).and_then(|_| crate::files::write_whole(&file, &chain_text(&chain)));
         match written {
             Ok(()) => {
                 self.notice = Some(format!("Saved the chain \"{name}\"."));

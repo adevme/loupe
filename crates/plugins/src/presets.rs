@@ -1,9 +1,11 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 pub const FOLDER_VARIABLE: &str = "LOUPE_PRESETS";
 const EXTENSION: &str = "lpreset";
+const BEING_WRITTEN: &str = ".writing";
 const NOT_IN_FILE_NAMES: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 
 const KEPT_BY_WINDOWS: [&str; 22] = [
@@ -57,8 +59,21 @@ pub fn save(folder: &Path, name: &str, state: &[u8]) -> Result<String, String> {
         return Err("give the preset a name first".into());
     }
     let file = folder.join(format!("{name}.{EXTENSION}"));
-    fs::create_dir_all(folder).and_then(|_| fs::write(&file, state)).map_err(|why| format!("{}: {why}", file.display()))?;
+    fs::create_dir_all(folder).and_then(|_| write_whole(&file, state)).map_err(|why| format!("{}: {why}", file.display()))?;
     Ok(name)
+}
+
+fn write_whole(file: &Path, state: &[u8]) -> std::io::Result<()> {
+    let mut unfinished = file.as_os_str().to_owned();
+    unfinished.push(BEING_WRITTEN);
+    let unfinished = PathBuf::from(unfinished);
+    let written = fs::File::create(&unfinished)
+        .and_then(|mut out| out.write_all(state).and_then(|()| out.sync_all()))
+        .and_then(|()| fs::rename(&unfinished, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&unfinished);
+    }
+    written
 }
 
 pub fn load(folder: &Path, name: &str) -> Result<Vec<u8>, String> {
@@ -93,6 +108,22 @@ mod tests {
         assert!(save(&q, "  ", &[1]).is_err());
         assert!(load(&q, "missing").is_err());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_old_preset_as_it_was() {
+        let folder = std::env::temp_dir().join(format!("loupe-preset-whole-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        save(&folder, "Glue", &[1, 2, 3]).unwrap();
+        save(&folder, "Glue", &[4, 5]).unwrap();
+        assert_eq!(load(&folder, "Glue").unwrap(), vec![4, 5]);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "a half-written file was left beside the preset");
+        let in_the_way = folder.join(format!("Glue.{EXTENSION}{BEING_WRITTEN}"));
+        fs::create_dir(&in_the_way).unwrap();
+        assert!(save(&folder, "Glue", &[6]).is_err());
+        assert_eq!(load(&folder, "Glue").unwrap(), vec![4, 5], "a failed save changed the preset");
+        assert_eq!(list(&folder), vec!["Glue"]);
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
