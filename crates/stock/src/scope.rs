@@ -35,6 +35,7 @@ impl Scope {
         let mask = self.samples.len() - 1;
         let end = self.written();
         let start = end.wrapping_sub(out.len());
+
         for (i, slot) in out.iter_mut().enumerate() {
             *slot = f32::from_bits(self.samples[start.wrapping_add(i) & mask].load(Ordering::Relaxed));
         }
@@ -49,6 +50,7 @@ mod tests {
     fn the_latest_samples_come_back_in_order() {
         let scope = Scope::new(8);
         let mut at = scope.writer();
+
         for value in 1..=11 {
             scope.put(at, value as f32);
             at += 1;

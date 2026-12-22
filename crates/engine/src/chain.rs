@@ -7,6 +7,7 @@ const HEADER: &str = "loupe chain 1";
 
 pub fn chain_text(chain: &[Fx]) -> String {
     let mut out = format!("{HEADER}\n");
+
     for fx in chain {
         let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
         out.push_str(&format!("fxpath {}\n", fx.path.display()));
@@ -17,11 +18,13 @@ pub fn chain_text(chain: &[Fx]) -> String {
 
 pub fn chain_from(text: &str) -> Result<Vec<Fx>, String> {
     let mut lines = text.lines();
+
     if lines.next().map(str::trim) != Some(HEADER) {
         return Err("this is not a Loupe chain".into());
     }
     let mut chain = Vec::new();
     let mut path: Option<PathBuf> = None;
+
     for line in lines {
         let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
         match kind {

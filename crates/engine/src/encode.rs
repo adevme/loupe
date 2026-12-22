@@ -167,6 +167,7 @@ impl Writer {
             }
             Format::Wav24 | Format::Wav16 => {
                 let bits = format.bits().unwrap_or(16);
+
                 if frames > wav::most_pcm_frames(CHANNELS, bits) {
                     return Err(too_long());
                 }
@@ -185,6 +186,7 @@ impl Writer {
             Kind::Float { out, raw, written, .. } => {
                 *written += block.len() as u64;
                 raw.clear();
+
                 for frame in block {
                     raw.extend_from_slice(&frame[0].to_le_bytes());
                     raw.extend_from_slice(&frame[1].to_le_bytes());
@@ -194,6 +196,7 @@ impl Writer {
             Kind::Pcm { out, quantiser, bytes, raw, written, .. } => {
                 *written += block.len() as u64;
                 raw.clear();
+
                 for frame in block {
                     for value in frame {
                         raw.extend_from_slice(&quantiser.sample(*value).to_le_bytes()[..*bytes]);
@@ -216,6 +219,7 @@ impl Writer {
             }
             Kind::Pcm { out, rate, written, bytes, .. } => {
                 let bits = bytes as u16 * 8;
+
                 if written > wav::most_pcm_frames(CHANNELS, bits) {
                     return Err(too_long());
                 }
@@ -256,6 +260,7 @@ impl Flac {
         for frame in block {
             self.pending.push(self.quantiser.sample(frame[0]));
             self.pending.push(self.quantiser.sample(frame[1]));
+
             if self.pending.len() == FLAC_BLOCK * CHANNELS as usize {
                 self.encode_pending()?;
             }
@@ -283,6 +288,7 @@ impl Flac {
         self.info.set_block_sizes(FLAC_BLOCK, FLAC_BLOCK).map_err(failed)?;
         let mut sink = ByteSink::new();
         Stream::with_stream_info(self.info).write(&mut sink).map_err(failed)?;
+
         if sink.as_slice().len() != FLAC_HEADER_BYTES {
             return Err(failed("the FLAC header came out the wrong size"));
         }
@@ -314,6 +320,7 @@ impl Mp3 {
         self.out.write_all(&self.encoded)?;
         self.out.flush()?;
         let tag = self.encoder.tag();
+
         if !tag.is_empty() {
             let file = self.out.get_mut();
             file.seek(SeekFrom::Start(0))?;
@@ -353,6 +360,7 @@ mod tests {
 
     fn write(path: &Path, format: Format, dither: bool, audio: &[[f32; 2]]) {
         let mut writer = Writer::create(path, format, RATE, audio.len() as u64, dither).unwrap();
+
         for block in audio.chunks(1000) {
             writer.push(block).unwrap();
         }
@@ -388,6 +396,7 @@ mod tests {
         let wanted = 0.3f64;
         let count = 400_000;
         let (mut sum, mut squares) = (0.0f64, 0.0f64);
+
         for _ in 0..count {
             let got = quantiser.sample((wanted / 32_768.0) as f32);
             assert!((-1..=2).contains(&got), "dither reached {got}");
@@ -406,6 +415,7 @@ mod tests {
         for bits in [16, 24] {
             let mut quantiser = Quantiser::new(bits, true);
             let top = (1i32 << (bits - 1)) - 1;
+
             for _ in 0..100_000 {
                 let high = quantiser.sample(1.0);
                 let low = quantiser.sample(-1.0);
@@ -427,6 +437,7 @@ mod tests {
     fn every_format_writes_a_file_that_decodes_back() {
         let folder = scratch("formats");
         let audio = tone(RATE as usize * 2, 0.5);
+
         for format in Format::ALL {
             let path = folder.join(format!("{}.{}", format.key(), format.extension()));
             write(&path, format, false, &audio);
@@ -437,6 +448,7 @@ mod tests {
                 Format::Wav16 | Format::Flac16 => LSB_16,
                 Format::Mp3Cbr320 => f32::MAX,
             };
+
             if format.extension() == "mp3" {
                 let frames = read.frames.len() as i64;
                 assert!((frames - audio.len() as i64).abs() <= 1152, "{format}: {frames} frames");
@@ -455,6 +467,7 @@ mod tests {
     fn flac_holds_exactly_the_samples_a_wav_of_the_same_depth_holds() {
         let folder = scratch("lossless");
         let audio = tone(10_000, 0.9);
+
         for (wav, flac) in [(Format::Wav16, Format::Flac16), (Format::Wav24, Format::Flac24)] {
             write(&folder.join("a.wav"), wav, true, &audio);
             write(&folder.join("a.flac"), flac, true, &audio);

@@ -67,6 +67,7 @@ pub fn outputs(driver: Option<&str>) -> Vec<String> {
         if !drivers().iter().any(|name| name == "ASIO") {
             return Vec::new();
         }
+
         return asio_drivers();
     }
     let host = host_named(driver);
@@ -108,6 +109,7 @@ pub fn one_device_both_ways() -> bool {
 
 pub fn driver_extra_delay() -> i64 {
     #[cfg(all(windows, feature = "asio"))]
+
     if one_device_both_ways() {
         if let (Ok((input, output)), Ok(buffer)) = (asio_sys::current_latencies(), asio_sys::preferred_buffer_size()) {
             return ((input - buffer).max(0) + (output - buffer).max(0)) as i64;
@@ -176,13 +178,16 @@ mod registry {
         let mut names = Vec::new();
         unsafe {
             let mut key = 0isize;
+
             if RegOpenKeyExW(LOCAL_MACHINE, wide.as_ptr(), 0, READ, &mut key) != 0 {
                 return names;
             }
+
             for index in 0.. {
                 let mut buffer = [0u16; 256];
                 let mut length = buffer.len() as u32;
                 let found = RegEnumKeyExW(key, index, buffer.as_mut_ptr(), &mut length, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+
                 if found != 0 {
                     break;
                 }
@@ -212,6 +217,7 @@ mod tests {
     fn asio_devices_are_listed_without_loading_drivers() {
         let names = outputs(Some("ASIO"));
         eprintln!("ASIO drivers: {names:?}");
+
         if cfg!(not(windows)) {
             assert!(names.is_empty());
         }

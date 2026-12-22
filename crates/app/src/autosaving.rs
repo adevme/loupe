@@ -24,14 +24,17 @@ impl App {
         }
         let nothing_new = self.revision == self.remembered || self.project.tracks.is_empty();
         let known = self.marked.as_ref().is_some_and(|marked| marked.same_as(self.path.as_deref()));
+
         if nothing_new && known {
             return;
         }
         let place = self.backup_place();
+
         if !known {
             backup::mark_running(&place);
             self.marked = Some(place.clone());
         }
+
         if !nothing_new {
             self.remembered = self.revision;
             backup::remember(place, self.snapshot(), self.backups_kept as usize);
@@ -40,6 +43,7 @@ impl App {
 
     pub(crate) fn autosave(&mut self) -> Task<Message> {
         let nothing_new = self.revision == self.backed_up || self.project.tracks.is_empty();
+
         if nothing_new || self.overlay == Overlay::Recover {
             return Task::none();
         }
@@ -68,6 +72,7 @@ impl App {
         }
         let lost = self.lost.remove(0);
         backup::forget(&lost);
+
         if let Some(folder) = lost.place.project.as_deref().and_then(|file| file.parent()) {
             repair_takes(&folder.join(AUDIO_FOLDER));
         }

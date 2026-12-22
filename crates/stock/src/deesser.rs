@@ -158,6 +158,7 @@ impl Effect for Deesser {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         for frame in audio.iter_mut() {
             let mono = (frame[0] + frame[1]) * 0.5;
             let side = self.detect_second.run(&self.detect, 0, self.detect_first.run(&self.detect, 0, mono));
@@ -168,6 +169,7 @@ impl Effect for Deesser {
             let ease = if target < self.gain { self.gain_attack } else { self.gain_release };
             self.gain = target + (self.gain - target) * ease;
             let input_peak = frame[0].abs().max(frame[1].abs());
+
             if self.listen {
                 for (channel, sample) in frame.iter_mut().enumerate() {
                     *sample = self.listen_second.run(&self.detect, channel, self.listen_first.run(&self.detect, channel, *sample));
@@ -177,6 +179,7 @@ impl Effect for Deesser {
                 frame[1] *= self.gain;
             } else {
                 let cut = 1.0 - self.gain;
+
                 for (channel, sample) in frame.iter_mut().enumerate() {
                     let low = self.split_filter.run(&self.split, channel, *sample);
                     *sample -= cut * (*sample - low);

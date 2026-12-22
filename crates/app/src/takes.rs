@@ -13,6 +13,7 @@ impl App {
             chosen = comp(project, track, take, from, to, fade)?;
             Ok(Outcome::Done)
         });
+
         if chosen.is_empty() {
             self.notice = Some("Nothing to comp there.".into());
         }
@@ -20,6 +21,7 @@ impl App {
 
     pub(crate) fn use_clip_take(&mut self, clip: ClipId) {
         let fade = short_fade(self.project.rate);
+
         if self.project.clip(clip).is_some_and(|found| found.lane.is_some() && !found.lane_on) {
             self.transact(None, |project| {
                 sound_only(project, clip, fade)?;
@@ -33,6 +35,7 @@ impl App {
         let waiting = self.project.track(track).is_some_and(|found| {
             found.clips.iter().any(|clip| clip.lane.is_some() && clip.lane_on != (clip.lane == Some(take)))
         });
+
         if waiting {
             self.transact(None, |project| {
                 use_take_on_track(project, track, take, fade)?;
@@ -45,6 +48,7 @@ impl App {
         let fade = short_fade(self.project.rate);
         // An empty take row can be removed too, not only one with audio in it.
         let there = self.project.track(track).is_some_and(|found| take < lane_rows(found));
+
         if there {
             self.transact(None, |project| {
                 delete_take(project, track, take, fade)?;
@@ -62,6 +66,7 @@ impl App {
 
     pub(crate) fn delete_unused_takes(&mut self, track: TrackId) {
         let unused = self.project.track(track).map_or(0, unused_takes);
+
         if unused == 0 {
             self.notice = Some("Every take is used by the comp.".into());
             return;
@@ -108,10 +113,12 @@ impl App {
             moved = true;
             Ok(Outcome::Done)
         });
+
         if !moved {
             self.notice = Some("Those takes could not be moved.".into());
             return;
         }
+
         if let Some(height) = height {
             for copy in &made {
                 self.heights.insert(*copy, height);
@@ -147,19 +154,23 @@ pub fn lay_take(project: &mut Project, track: TrackId, source: Arc<Source>, star
     let next = lane_rows(found);
     // Every recording is a take, so the next one recorded over it stacks with it.
     let becomes_lanes = true;
+
     for clip in under.iter().filter(|clip| clip.lane.is_some() && clip.lane_on) {
         let middle = middle_of(project, clip.id, start, end, Fade::NONE, false)?;
         project.apply(Command::SetClipLane { clip: middle, lane: clip.lane, on: false })?;
     }
     let mut playing = None;
+
     for (pass, offset) in offsets.iter().enumerate() {
         let Outcome::Clip(clip) = project.apply(Command::AddClip { track, source: source.clone(), start })? else {
             return Err(CommandError::NoSuchClip);
         };
         project.apply(Command::TrimClip { clip, offset: (*offset).max(0) as Frames, len })?;
+
         if becomes_lanes {
             project.apply(Command::SetClipLane { clip, lane: Some(next + pass), on: pass == active })?;
         }
+
         if pass == active {
             playing = Some(clip);
         }
@@ -169,6 +180,7 @@ pub fn lay_take(project: &mut Project, track: TrackId, source: Arc<Source>, star
 
 fn clear_lane(project: &mut Project, track: TrackId, take: usize) -> Result<(), CommandError> {
     let clips: Vec<Clip> = project.track(track).ok_or(CommandError::NoSuchTrack)?.clips.clone();
+
     for clip in clips {
         match clip.lane {
             Some(lane) if lane == take => {
@@ -192,6 +204,7 @@ fn takes_track_for(project: &mut Project, track: TrackId, start: Frames, end: Fr
     let free = project.tracks.iter().find(|other| {
         other.name == name && !other.clips.iter().any(|clip| !clip.is_notes() && clip.lane.is_none() && clip.start < end && clip.end() > start)
     });
+
     if let Some(free) = free {
         return Ok(free.id);
     }
@@ -200,6 +213,7 @@ fn takes_track_for(project: &mut Project, track: TrackId, start: Frames, end: Fr
     };
     project.apply(Command::RenameTrack { track: copy, name })?;
     let copies: Vec<ClipId> = project.track(copy).ok_or(CommandError::NoSuchTrack)?.clips.iter().map(|clip| clip.id).collect();
+
     for clip in copies {
         project.apply(Command::DeleteClip(clip))?;
     }
@@ -210,6 +224,7 @@ fn takes_track_for(project: &mut Project, track: TrackId, start: Frames, end: Fr
 pub fn pull_out_take(project: &mut Project, track: TrackId, take: usize) -> Result<TrackId, CommandError> {
     let found = project.track(track).ok_or(CommandError::NoSuchTrack)?;
     let name = format!("{} take {}", found.name, take + 1);
+
     if !found.clips.iter().any(|clip| clip.lane == Some(take)) {
         return Err(CommandError::InvalidValue);
     }
@@ -223,21 +238,25 @@ pub fn pull_out_take(project: &mut Project, track: TrackId, take: usize) -> Resu
     // takes never loads dozens of copies of the vocal chain.
     let made = project.track(copy).ok_or(CommandError::NoSuchTrack)?;
     let (slots, sends) = (made.fx.len(), made.sends.iter().map(|send| send.to).collect::<Vec<_>>());
+
     for slot in (0..slots).rev() {
         project.apply(Command::RemoveFx { track: copy, slot })?;
     }
+
     for to in sends {
         project.apply(Command::RemoveSend { from: copy, to })?;
     }
     // The take now plays through the source's fader and pan as well, so its
     // own give back what the source adds and the level heard stays the same.
     let (own, theirs) = (project.track(copy).map_or(1.0, |made| made.gain), project.track(track).map_or(1.0, |found| found.gain));
+
     if theirs > 0.0 {
         project.apply(Command::SetTrackGain { track: copy, gain: own / theirs })?;
         project.apply(Command::SetTrackPan { track: copy, pan: 0.0 })?;
     }
     project.apply(Command::SetTrackParent { track: copy, parent: Some(track) })?;
     let copies: Vec<Clip> = project.track(copy).ok_or(CommandError::NoSuchTrack)?.clips.clone();
+
     for clip in copies {
         if clip.lane == Some(take) {
             project.apply(Command::SetClipMuted { clip: clip.id, muted: clip.is_silent() })?;
@@ -264,18 +283,22 @@ pub struct Healed {
 pub fn heal_copied_take_chains(project: &mut Project) -> Vec<Healed> {
     let mut healed: Vec<Healed> = Vec::new();
     let mut at = 0;
+
     while at < project.tracks.len() {
         let source = project.tracks[at].id;
         let mut next = at + 1;
+
         while let Some(candidate) = project.tracks.get(next).map(|track| track.id) {
             if project.descends_from(candidate, source) {
                 next += 1;
                 continue;
             }
             let named_as_a_take = project.track(candidate).is_some_and(|track| take_number(&track.name, &project.tracks[at].name).is_some());
+
             if !named_as_a_take {
                 break;
             }
+
             if !is_a_copied_take_of(project, candidate, source) {
                 next += 1;
                 continue;
@@ -309,6 +332,7 @@ pub fn word_for_healed(healed: &[Healed]) -> Option<String> {
             format!("Removed the copied {} plugins from {} {tracks}; {play} through {}.", done.source, done.tracks, done.source)
         })
         .collect();
+
     if parts.is_empty() {
         return None;
     }
@@ -317,6 +341,7 @@ pub fn word_for_healed(healed: &[Healed]) -> Option<String> {
 
 fn take_number(name: &str, source: &str) -> Option<usize> {
     let number = name.strip_prefix(source)?.strip_prefix(" take ")?;
+
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -330,9 +355,11 @@ fn same_plugin(one: &loupe_engine::Fx, other: &loupe_engine::Fx) -> bool {
 fn is_a_copied_take_of(project: &Project, take: TrackId, source: TrackId) -> bool {
     use loupe_engine::Target;
     let (Some(copy), Some(original)) = (project.track(take), project.track(source)) else { return false };
+
     if take_number(&copy.name, &original.name).is_none() || original.name.contains(" take ") {
         return false;
     }
+
     if project.tracks.iter().filter(|track| track.name == original.name).count() != 1 {
         return false;
     }
@@ -371,9 +398,11 @@ fn strip_and_parent(project: &mut Project, take: TrackId, source: TrackId, to: u
     // The take now also plays through the source's fader and pan, so its own
     // fader gives back what the source's adds and the level heard stays put.
     let gain = copy.gain / original.gain;
+
     for slot in (0..slots).rev() {
         project.apply(Command::RemoveFx { track: take, slot })?;
     }
+
     for to in sends {
         project.apply(Command::RemoveSend { from: take, to })?;
     }
@@ -390,19 +419,23 @@ fn strip_and_parent(project: &mut Project, take: TrackId, source: TrackId, to: u
 
 pub fn move_all_takes(project: &mut Project, track: TrackId) -> Result<Vec<TrackId>, CommandError> {
     let found = project.track(track).ok_or(CommandError::NoSuchTrack)?;
+
     if take_count(found) < 2 {
         return Err(CommandError::InvalidValue);
     }
     let rows = lane_rows(found);
     let first = found.clips.iter().filter_map(|clip| clip.lane).min().unwrap_or(0);
     let mut made = Vec::new();
+
     for take in (first + 1..rows).rev() {
         let there = project.track(track).ok_or(CommandError::NoSuchTrack)?.clips.iter().any(|clip| clip.lane == Some(take));
+
         if there {
             made.insert(0, pull_out_take(project, track, take)?);
         }
     }
     let left: Vec<Clip> = project.track(track).ok_or(CommandError::NoSuchTrack)?.clips.iter().filter(|clip| clip.lane.is_some()).cloned().collect();
+
     for clip in left {
         project.apply(Command::SetClipMuted { clip: clip.id, muted: clip.is_silent() })?;
         project.apply(Command::SetClipLane { clip: clip.id, lane: None, on: false })?;
@@ -422,6 +455,7 @@ pub fn unused_takes(track: &Track) -> usize {
 pub fn delete_unused_takes(project: &mut Project, track: TrackId) -> Result<usize, CommandError> {
     let found = project.track(track).ok_or(CommandError::NoSuchTrack)?;
     let unused: Vec<usize> = (0..lane_rows(found)).filter(|take| found.clips.iter().any(|clip| clip.lane == Some(*take)) && !used_lane(found, *take)).collect();
+
     for take in unused.iter().rev() {
         clear_lane(project, track, *take)?;
     }
@@ -432,6 +466,7 @@ pub fn delete_take(project: &mut Project, track: TrackId, take: usize, fade: Fad
     let spans: Vec<(Frames, Frames)> = project.track(track).ok_or(CommandError::NoSuchTrack)?.clips.iter().filter(|clip| clip.lane == Some(take) && clip.lane_on).map(|clip| (clip.start, clip.end())).collect();
     clear_lane(project, track, take)?;
     let fallback = take.saturating_sub(1);
+
     for (from, to) in spans {
         comp(project, track, fallback, from, to, fade)?;
     }
@@ -450,6 +485,7 @@ pub fn use_take_on_track(project: &mut Project, track: TrackId, take: usize, fad
         .filter(|clip| clip.lane.is_some())
         .map(|clip| (clip.id, clip.lane, clip.lane == Some(take)))
         .collect();
+
     for (clip, lane, on) in lanes {
         project.apply(Command::SetClipLane { clip, lane, on })?;
     }
@@ -499,15 +535,18 @@ fn middle_of(
     let Some(found) = project.clip(clip) else { return Ok(clip) };
     let (start, end) = (found.start, found.end());
     let mut middle = clip;
+
     if start < from {
         if let Outcome::Clip(right) = project.apply(Command::SplitClip { clip, at: from })? {
             project.apply(Command::SetClipFade { clip, edge: Edge::Out, fade })?;
+
             if fade_the_middle {
                 project.apply(Command::SetClipFade { clip: right, edge: Edge::In, fade })?;
             }
             middle = right;
         }
     }
+
     if end > to {
         if let Outcome::Clip(right) = project.apply(Command::SplitClip { clip: middle, at: to })? {
             if fade_the_middle {
@@ -531,6 +570,7 @@ fn sound_only(project: &mut Project, clip: ClipId, fade: Fade) -> Result<(), Com
         .filter(|other| other.id != clip && other.lane.is_some() && other.lane != lane && other.lane_on && other.start < to && other.end() > from)
         .map(|other| other.id)
         .collect();
+
     for other in others {
         let middle = middle_of(project, other, from, to, fade, false)?;
         let lane = project.clip(middle).and_then(|found| found.lane);
@@ -550,6 +590,7 @@ pub fn comp(project: &mut Project, track: TrackId, take: usize, from: Frames, to
         .map(|clip| clip.id)
         .collect();
     let mut chosen = Vec::new();
+
     for clip in touched {
         let middle = middle_of(project, clip, from, to, fade, true)?;
         sound_only(project, middle, fade)?;
@@ -567,6 +608,7 @@ pub fn clear_between(project: &mut Project, track: TrackId, from: Frames, to: Fr
         .filter(|clip| !clip.is_notes() && clip.start < to && clip.end() > from)
         .map(|clip| clip.id)
         .collect();
+
     for clip in touched {
         let middle = middle_of(project, clip, from, to, fade, false)?;
         project.apply(Command::DeleteClip(middle))?;
@@ -870,6 +912,7 @@ pub(crate) mod tests {
         let bus = add(&mut project, "Vocal Bus");
         let vox = add(&mut project, "Vox");
         let reverb = add(&mut project, "Vox Reverb");
+
         for track in [vox, reverb] {
             project.apply(Command::SetTrackParent { track, parent: Some(bus) }).unwrap();
         }
@@ -882,10 +925,12 @@ pub(crate) mod tests {
         let wave = |pitch: f32| Arc::new(Source::from_frames("Vox", (0..2_000).map(|at| [(at as f32 * pitch).sin() * 0.5, (at as f32 * pitch).cos() * 0.3]).collect()));
         project.apply(Command::AddClip { track: vox, source: wave(0.01), start: 0 }).unwrap();
         let mut takes = Vec::new();
+
         for (number, pitch, muted) in [(4, 0.05, false), (3, 0.03, true), (2, 0.02, false)] {
             let Ok(Outcome::Track(copy)) = project.apply(Command::DuplicateTrack(vox)) else { panic!() };
             project.apply(Command::RenameTrack { track: copy, name: format!("Vox take {number}") }).unwrap();
             let old: Vec<ClipId> = project.track(copy).unwrap().clips.iter().map(|clip| clip.id).collect();
+
             for clip in old {
                 project.apply(Command::DeleteClip(clip)).unwrap();
             }
@@ -929,6 +974,7 @@ pub(crate) mod tests {
         let healed = heal_copied_take_chains(&mut project);
         assert_eq!(healed, vec![Healed { source: "Vox".into(), tracks: 3, plugins: 6 }]);
         assert_eq!(plugins_in(&project), 2, "only Vox's own chain should be left");
+
         for take in &takes {
             let track = project.track(*take).unwrap();
             assert!(track.fx.is_empty() && track.sends.is_empty(), "{} kept its copies", track.name);
@@ -1008,6 +1054,7 @@ pub(crate) mod tests {
             ("automated", Box::new(|project, _, take| { project.apply(Command::AddEnvelope { target: loupe_engine::Target::TrackGain(take) }).unwrap(); })),
             ("soloed", Box::new(|project, _, take| { project.apply(Command::SetTrackSolo { track: take, solo: true }).unwrap(); })),
         ];
+
         for (what, change) in checks {
             let (mut project, vox, takes) = an_old_song();
             assert_eq!(project.tracks[5].name, "Vox Reverb");

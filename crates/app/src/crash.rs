@@ -128,6 +128,7 @@ pub fn note_plugins(names: impl IntoIterator<Item = String>) {
     names.sort();
     names.dedup();
     names.truncate(MOST_PLUGINS);
+
     if let Ok(mut around) = AROUND.lock() {
         around.plugins = names;
     }
@@ -195,9 +196,11 @@ impl Report {
         let plugins = if self.plugins.is_empty() { "none".to_string() } else { self.plugins.join(", ") };
         lines.push(format!("Plugins open: {plugins}"));
         lines.push(format!("Audio: {} / {}", or_unknown(&self.driver), or_unknown(&self.output)));
+
         if !note.is_empty() {
             lines.push(format!("What you were doing: {note}"));
         }
+
         if !self.backtrace.is_empty() {
             lines.push("Backtrace:".to_string());
             lines.push(self.backtrace.clone());
@@ -263,6 +266,7 @@ impl Report {
 fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
+
     while let Some(c) = chars.next() {
         if c != '\\' {
             out.push(c);
@@ -288,6 +292,7 @@ fn or_unknown(text: &str) -> &str {
 fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
+
     for c in text.chars() {
         match c {
             '"' => out.push_str("\\\""),
@@ -308,6 +313,7 @@ fn cut(text: &str, longest: usize) -> String {
         return text.to_string();
     }
     let mut end = longest;
+
     while !text.is_char_boundary(end) {
         end -= 1;
     }
@@ -333,6 +339,7 @@ fn keep_in(folder: &Path, report: &Report) -> Option<PathBuf> {
     let file = folder.join(format!("{stamp:024}-{}.{REPORT_EXTENSION}", std::process::id()));
     fs::write(&file, report.to_text()).ok()?;
     let mut kept = files_in(folder);
+
     while kept.len() > REPORTS_KEPT {
         let _ = fs::remove_file(kept.remove(0));
     }
@@ -356,6 +363,7 @@ pub fn waiting() -> Vec<Waiting> {
 
 fn waiting_in(folder: &Path) -> Vec<Waiting> {
     let mut found = Vec::new();
+
     for file in files_in(folder) {
         match fs::read_to_string(&file).ok().as_deref().and_then(Report::from_text) {
             Some(report) => found.push(Waiting { file, report }),
@@ -398,11 +406,13 @@ fn tidy_place(place: &str) -> String {
 
 pub fn tidy_source(path: &str) -> String {
     let path = format!("/{}", path.replace('\\', "/").trim_start_matches('/'));
+
     for (anchor, skipped) in [("/crates/", 0), ("/vendor/", 0), ("/library/", 0), ("/registry/src/", 1), ("/git/checkouts/", 2)] {
         if let Some(at) = path.rfind(anchor) {
             let rest = &path[at + anchor.len()..];
             let rest = rest.splitn(skipped + 1, '/').last().unwrap_or(rest);
             let kept = if skipped == 0 { format!("{}{rest}", &anchor[1..]) } else { rest.to_string() };
+
             return tidy_text(&kept);
         }
     }
@@ -431,9 +441,11 @@ pub fn tidy_trace(trace: &str) -> String {
     let mut out = Vec::new();
     let mut frames = 0;
     let mut kept_frame = false;
+
     for line in &lines[skip_to.min(lines.len())..] {
         if frame_starts(line) {
             kept_frame = !line.contains("__rust_begin_short_backtrace") && frames < FRAMES_KEPT;
+
             if !kept_frame {
                 break;
             }
@@ -441,6 +453,7 @@ pub fn tidy_trace(trace: &str) -> String {
             out.push(tidy_text(line));
             continue;
         }
+
         if !kept_frame {
             continue;
         }
@@ -455,6 +468,7 @@ pub fn tidy_trace(trace: &str) -> String {
 fn tidy_place_with_column(at: &str) -> String {
     let parts: Vec<&str> = at.rsplitn(3, ':').collect();
     let numbered = parts.len() == 3 && parts[..2].iter().all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+
     if !numbered {
         return tidy_source(at);
     }
@@ -463,6 +477,7 @@ fn tidy_place_with_column(at: &str) -> String {
 
 pub fn tidy_text(text: &str) -> String {
     let mut text = text.to_string();
+
     for home in [std::env::var("HOME"), std::env::var("USERPROFILE")].into_iter().flatten().filter(|home| home.len() > 1) {
         for separator in ['/', '\\'] {
             text = text.replace(&format!("{home}{separator}"), &format!("~{separator}"));
@@ -470,6 +485,7 @@ pub fn tidy_text(text: &str) -> String {
     }
     let mut text = hide_addresses(&hide_paths(&text));
     let names = [std::env::var("USER"), std::env::var("USERNAME"), std::env::var("LOGNAME"), std::env::var("COMPUTERNAME"), std::env::var("HOSTNAME")];
+
     for name in names.into_iter().flatten() {
         text = hide_word(&text, &name);
     }
@@ -478,6 +494,7 @@ pub fn tidy_text(text: &str) -> String {
 
 fn path_starts(chars: &[char], at: usize) -> bool {
     let after_a_break = at == 0 || matches!(chars[at - 1], ' ' | '"' | '\'' | '(' | '[' | '=' | '`' | '<' | '\t' | '\n');
+
     if !after_a_break {
         return false;
     }
@@ -503,9 +520,11 @@ fn hide_paths(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
+
     while at < chars.len() {
         if path_starts(&chars, at) {
             out.push_str(HIDDEN_PATH);
+
             while at < chars.len() && !path_ends(&chars, at) {
                 at += 1;
             }
@@ -542,6 +561,7 @@ fn hide_addresses(text: &str) -> String {
         out.push_str(&rest);
         word.clear();
     };
+
     for c in text.chars() {
         if c.is_ascii_hexdigit() || c == '.' || c == ':' {
             word.push(c);
@@ -556,17 +576,20 @@ fn hide_addresses(text: &str) -> String {
 
 fn hide_word(text: &str, word: &str) -> String {
     let word = word.trim();
+
     if word.chars().count() < SHORTEST_NAME_HIDDEN {
         return text.to_string();
     }
     let lower_text = text.to_lowercase();
     let lower_word = word.to_lowercase();
+
     if lower_text.len() != text.len() || lower_word.len() != word.len() {
         return text.replace(word, HIDDEN_NAME);
     }
     let part_of_a_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
+
     while let Some(found) = lower_text[from..].find(&lower_word) {
         let start = from + found;
         let end = start + lower_word.len();
@@ -638,6 +661,7 @@ mod native {
 
     unsafe fn module_of(address: *mut c_void) -> (String, usize) {
         let mut module = 0isize;
+
         if GetModuleHandleExW(FROM_ADDRESS | UNCHANGED_REFCOUNT, address as *const u16, &mut module) == 0 || module == 0 {
             return ("unknown module".to_string(), address as usize);
         }
@@ -657,6 +681,7 @@ mod native {
         let place = format!("{module}+0x{offset:x}");
         let message = format!("exception 0x{:08x} ({})", record.code, named(record.code));
         let kept = keep(&Report::native(&place, &message, ""));
+
         if let (Some(file), false) = (kept, record.code == STACK_OVERFLOW) {
             let trace = std::backtrace::Backtrace::force_capture().to_string();
             let _ = std::fs::write(&file, Report::native(&place, &message, &trace).to_text());
@@ -693,6 +718,7 @@ mod tests {
             "{\"kind\":\"panic\",\"version\":\"0.5.2\",\"os\":\"windows\",\"where\":\"crates/app/src/main.rs:812\",\"message\":\"index out of bounds: the len is 3 but the index is 7\",\"backtrace\":\"   4: loupe::App::handle\\n             at crates/app/src/main.rs:812:21\",\"plugins\":[\"Pro-Q 3\",\"Serum \\\"x64\\\"\"],\"plugin\":\"\",\"driver\":\"ASIO\",\"output\":\"Focusrite USB ASIO\",\"note\":\"Dragging a clip\"}"
         );
         let shown = sample().shown("Dragging a clip");
+
         for part in ["0.5.2", "windows", "crates/app/src/main.rs:812", "index out of bounds", "Pro-Q 3, Serum \"x64\"", "ASIO / Focusrite USB ASIO", "Dragging a clip", "loupe::App::handle"] {
             assert!(shown.contains(part), "{part} is not shown");
         }
@@ -759,6 +785,7 @@ mod tests {
         assert_eq!(found, vec![Waiting { file: file.clone(), report: report.clone() }]);
         fs::write(folder.join("broken.report"), "nonsense").unwrap();
         assert_eq!(waiting_in(&folder).len(), 1, "a broken report is dropped");
+
         for _ in 0..REPORTS_KEPT + 3 {
             keep_in(&folder, &report);
         }

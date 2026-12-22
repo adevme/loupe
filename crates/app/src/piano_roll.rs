@@ -59,6 +59,7 @@ pub enum RollAction {
 pub fn typed_key(character: &str) -> Option<u8> {
     let mut chars = character.chars();
     let typed = chars.next()?.to_ascii_lowercase();
+
     if chars.next().is_some() {
         return None;
     }
@@ -68,6 +69,7 @@ pub fn typed_key(character: &str) -> Option<u8> {
 pub fn picked(notes: &[Note], chosen: &[Note]) -> Vec<usize> {
     let mut left: Vec<Note> = chosen.to_vec();
     let mut found = Vec::new();
+
     for (index, note) in notes.iter().enumerate() {
         if let Some(at) = left.iter().position(|wanted| wanted == note) {
             left.swap_remove(at);
@@ -190,17 +192,21 @@ impl Roll<'_> {
         if p.y < RULER_H {
             return Spot::Ruler;
         }
+
         if p.y >= self.lane_top(height) {
             return if p.x >= KEYS_W { Spot::Velocity } else { Spot::Nothing };
         }
         let Some(key) = self.key_at(p.y) else {
             return Spot::Nothing;
         };
+
         if p.x < KEYS_W {
             return Spot::Key(key);
         }
+
         for (index, note) in notes.iter().enumerate().rev() {
             let shape = self.note_box(note);
+
             if shape.contains(p) {
                 let edge = shape.x + shape.width - p.x <= EDGE_GRIP.min(shape.width / 3.0);
                 return Spot::Note { index, edge };
@@ -213,6 +219,7 @@ impl Roll<'_> {
         let candidates: Vec<usize> = if among.is_empty() { (0..notes.len()).collect() } else { among.to_vec() };
         let distance = |index: &usize| (self.x_of_beats(self.beats_of(notes[*index].start)) - x).abs();
         let close: Vec<usize> = candidates.iter().copied().filter(|index| distance(index) <= reach).collect();
+
         if !close.is_empty() {
             return close;
         }
@@ -221,6 +228,7 @@ impl Roll<'_> {
 
     fn set_velocity(&self, notes: &[Note], targets: &[usize], velocity: f32, chosen: &[usize]) -> Message {
         let mut changed = notes.to_vec();
+
         for index in targets {
             changed[*index].velocity = velocity;
         }
@@ -280,9 +288,11 @@ impl canvas::Program<Message> for Roll<'_> {
                         let group = if chosen.contains(&index) { chosen } else { vec![index] };
                         let now: Vec<Note> = group.iter().map(|i| notes[*i]).collect();
                         let choose = Message::RollChoose(now);
+
                         if edge {
                             let lead_len = notes[index].len;
                             hand.drag = Some(Drag::Stretch { lead: index, group, before: notes, lead_len });
+
                             return (Captured, Some(choose));
                         }
                         let note = notes[index];
@@ -308,6 +318,7 @@ impl canvas::Program<Message> for Roll<'_> {
                     }
                     Spot::Velocity => {
                         let targets = self.stems_near(p.x, &notes, &chosen, STEM_REACH);
+
                         if targets.is_empty() {
                             return (Captured, None);
                         }
@@ -351,6 +362,7 @@ impl canvas::Program<Message> for Roll<'_> {
                         let lead_key = before[*lead].key as i32;
                         let lift = self.key_at(p.y).map_or(0, |key| key as i32 - lead_key).clamp(-lowest, HIGHEST_KEY as i32 - highest);
                         let mut changed = before.clone();
+
                         for index in group.iter() {
                             let note = &mut changed[*index];
                             note.start = (note.start as i64 + shift) as Frames;
@@ -378,6 +390,7 @@ impl canvas::Program<Message> for Roll<'_> {
                         let grow = (len_beats * self.frames_per_beat()).round() as i64 - note.len as i64;
                         let floor = (shortest * self.frames_per_beat()).round().max(1.0) as i64;
                         let mut changed = before.clone();
+
                         for index in group.iter() {
                             let stretched = &mut changed[*index];
                             stretched.len = (stretched.len as i64 + grow).max(floor) as Frames;
@@ -393,6 +406,7 @@ impl canvas::Program<Message> for Roll<'_> {
                     Drag::Velocity { group, chosen } => {
                         let notes = self.notes();
                         let targets = self.stems_near(p.x, &notes, group, STEM_REACH);
+
                         if targets.is_empty() {
                             return (Captured, None);
                         }
@@ -440,6 +454,7 @@ impl canvas::Program<Message> for Roll<'_> {
                     mouse::ScrollDelta::Pixels { x, y } => (x, y),
                 };
                 let mut view = self.view;
+
                 if hand.modifiers.command() {
                     view.beat_px = (view.beat_px * (1.0015f64).powf(y as f64)).clamp(MIN_BEAT_PX, MAX_BEAT_PX);
                 } else if hand.modifiers.alt() {
@@ -460,6 +475,7 @@ impl canvas::Program<Message> for Roll<'_> {
         let p = self.palette;
         let size = bounds.size();
         let mut frame = Frame::new(renderer, size);
+
         if size.width < KEYS_W + 20.0 || size.height < RULER_H + 20.0 {
             return vec![frame.into_geometry()];
         }
@@ -476,6 +492,7 @@ impl canvas::Program<Message> for Roll<'_> {
 
         let first_key = self.key_at(lane_top).unwrap_or(0);
         let last_key = self.key_at(RULER_H).unwrap_or(HIGHEST_KEY);
+
         for key in first_key..=last_key {
             let y = self.y_of_key(key);
             let shade = if BLACK_KEYS[key as usize % 12] { theme::mix(p.background, Color::BLACK, 0.18) } else { p.background };
@@ -486,12 +503,15 @@ impl canvas::Program<Message> for Roll<'_> {
 
         let first_beat = self.view.scroll_beats.floor() as i64;
         let mut step = STEP_BEATS;
+
         while step * self.view.beat_px < 10.0 {
             step *= 2.0;
         }
         let mut beat = first_beat as f64;
+
         while self.x_of_beats(beat) <= size.width {
             let x = self.x_of_beats(beat).round();
+
             if x >= KEYS_W {
                 let strength = if beat % 4.0 == 0.0 {
                     1.0
@@ -504,8 +524,10 @@ impl canvas::Program<Message> for Roll<'_> {
             }
             beat += step;
         }
+
         if let Some(clip) = self.clip() {
             let end = self.x_of_beats(clip.len as f64 / self.frames_per_beat());
+
             if end < size.width {
                 frame.fill_rectangle(Point::new(end, RULER_H), Size::new(size.width - end, size.height - RULER_H), theme::alpha(Color::BLACK, 0.25));
                 frame.fill_rectangle(Point::new(end - 1.0, 0.0), Size::new(2.0, size.height), p.accent);
@@ -518,8 +540,10 @@ impl canvas::Program<Message> for Roll<'_> {
             Spot::Note { index, .. } => Some(index),
             _ => None,
         });
+
         for (index, note) in notes.iter().enumerate() {
             let shape = self.note_box(note);
+
             if shape.x + shape.width < KEYS_W || shape.x > size.width || shape.y + shape.height < RULER_H || shape.y > lane_top {
                 continue;
             }
@@ -528,9 +552,11 @@ impl canvas::Program<Message> for Roll<'_> {
             let picked_now = chosen.contains(&index);
             let lit = if picked_now { theme::mix(fill, Color::WHITE, 0.35) } else if hovered == Some(index) { theme::mix(fill, Color::WHITE, 0.2) } else { fill };
             frame.fill(&body, lit);
+
             if picked_now {
                 frame.stroke(&body, Stroke::default().with_color(p.text).with_width(1.5));
             }
+
             if shape.width > 34.0 && self.view.key_h >= 12.0 {
                 frame.fill_text(Text {
                     content: self.label(note.key),
@@ -565,8 +591,10 @@ impl canvas::Program<Message> for Roll<'_> {
             });
             let floor = size.height - LANE_GAP;
             let reach = floor - lane_top - LANE_GAP;
+
             for (index, note) in notes.iter().enumerate() {
                 let x = self.x_of_beats(self.beats_of(note.start)).round();
+
                 if x < KEYS_W || x > size.width {
                     continue;
                 }
@@ -580,6 +608,7 @@ impl canvas::Program<Message> for Roll<'_> {
         if let Some(clip) = self.clip() {
             if self.playhead >= clip.start && self.playhead < clip.end() {
                 let x = self.x_of_beats((self.playhead - clip.start) as f64 / self.frames_per_beat()).round();
+
                 if x >= KEYS_W {
                     frame.fill_rectangle(Point::new(x, 0.0), Size::new(1.0, size.height), p.accent);
                 }
@@ -587,8 +616,10 @@ impl canvas::Program<Message> for Roll<'_> {
         }
 
         frame.fill_rectangle(Point::ORIGIN, Size::new(KEYS_W, lane_top), p.panel);
+
         for key in first_key..=last_key {
             let y = self.y_of_key(key);
+
             if y >= lane_top {
                 continue;
             }
@@ -602,6 +633,7 @@ impl canvas::Program<Message> for Roll<'_> {
             let width = if black && !self.drums() { KEYS_W * 0.62 } else { KEYS_W - 1.0 };
             frame.fill_rectangle(Point::new(0.0, y), Size::new(width, (self.view.key_h - 1.0).min(lane_top - y)), face);
             let named = self.drums() && drum_name(key).is_some();
+
             if (key % 12 == 0 || named) && self.view.key_h >= 10.0 {
                 frame.fill_text(Text {
                     content: self.label(key),
@@ -619,8 +651,10 @@ impl canvas::Program<Message> for Roll<'_> {
         frame.fill_rectangle(Point::new(0.0, RULER_H - 1.0), Size::new(size.width, 1.0), p.line);
         frame.fill_rectangle(Point::new(KEYS_W - 1.0, 0.0), Size::new(1.0, size.height), p.line);
         let mut beat = first_beat as f64;
+
         while self.x_of_beats(beat) <= size.width {
             let x = self.x_of_beats(beat).round();
+
             if x >= KEYS_W && beat % 4.0 == 0.0 {
                 frame.fill_text(Text {
                     content: format!("{}", (beat / 4.0) as i64 + 1),
@@ -752,6 +786,7 @@ impl App {
             project.apply(made)
         });
         self.listen_if_armed();
+
         if let Some(loupe_engine::Outcome::Clip(clip)) = added {
             self.choose([clip]);
             self.open_roll(clip);
@@ -767,6 +802,7 @@ impl App {
         let Some(track) = track else {
             return;
         };
+
         if on {
             self.engine.note_on(track, key, DEFAULT_VELOCITY);
         } else {
@@ -805,6 +841,7 @@ impl App {
                 .min_by_key(|track| !track.records_notes)
                 .map(|track| track.id),
         };
+
         if target != self.keys_aimed_at {
             self.keys_aimed_at = target;
             self.engine.keys_go_to(target);
@@ -828,10 +865,12 @@ impl App {
         let made: Vec<Note> = match action {
             RollAction::SelectAll => {
                 self.roll_chosen = notes;
+
                 return;
             }
             RollAction::Clear => {
                 self.roll_chosen.clear();
+
                 return;
             }
             RollAction::Copy | RollAction::Cut => {
@@ -840,6 +879,7 @@ impl App {
                 }
                 let earliest = chosen.iter().map(|i| notes[*i].start).min().unwrap_or(0);
                 self.roll_copied = chosen.iter().map(|i| Note { start: notes[*i].start - earliest, ..notes[*i] }).collect();
+
                 if action == RollAction::Copy {
                     return;
                 }
@@ -879,6 +919,7 @@ impl App {
             }
             RollAction::Quantize => {
                 let targets: Vec<usize> = if chosen.is_empty() { (0..notes.len()).collect() } else { chosen.clone() };
+
                 for index in &targets {
                     let note = &mut changed[*index];
                     let beats_in = (note.start.saturating_sub(offset)) as f64 / step;
@@ -891,18 +932,22 @@ impl App {
                     return;
                 }
                 let fits = chosen.iter().all(|i| (0..=HIGHEST_KEY as i32).contains(&(notes[*i].key as i32 + by as i32)));
+
                 if !fits {
                     return;
                 }
+
                 for index in &chosen {
                     changed[*index].key = (notes[*index].key as i32 + by as i32) as u8;
                 }
                 chosen.iter().map(|i| changed[*i]).collect()
             }
         };
+
         if changed == notes {
             return;
         }
+
         if self.edit(None, loupe_engine::Command::SetNotes { clip, notes: changed }).is_some() {
             self.roll_chosen = made;
         }
@@ -913,6 +958,7 @@ impl App {
     pub(crate) fn midi_picker(&self) -> Element<'_, crate::Message> {
         let all = self.midi_around.len();
         let mut rows = iced::widget::column![].spacing(4);
+
         for name in &self.midi_around {
             let on = self.midi_chosen.is_empty() || self.midi_chosen.iter().any(|chosen| chosen == name);
             let port = name.clone();
@@ -922,6 +968,7 @@ impl App {
                     .text_size(12.5),
             );
         }
+
         if all == 0 {
             return iced::widget::Space::new(0, 0).into();
         }
@@ -938,6 +985,7 @@ impl App {
             }
             None => self.midi_chosen.push(port),
         }
+
         if let Err(why) = crate::settings::save("midi_inputs", &self.midi_chosen.join("\t")) {
             self.problem = Some(format!("Could not save settings: {why}"));
         }

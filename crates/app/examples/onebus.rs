@@ -22,6 +22,7 @@ fn main() {
         std::process::exit(2);
     };
     let others: Vec<_> = project.tracks.iter().filter(|found| found.id != track).map(|found| found.id).collect();
+
     for gone in others {
         let _ = project.apply(Command::RemoveTrack(gone));
     }
@@ -31,6 +32,7 @@ fn main() {
     let mut chains = racks::Racks::new(rate, BLOCK, racks::Peeks::default(), Default::default(), Default::default()).away_from_the_audio_thread();
     chains.follow(&project);
     let waited = std::time::Instant::now();
+
     while chains.still_opening() && waited.elapsed() < std::time::Duration::from_secs(120) {
         chains.nudge();
         std::thread::sleep(std::time::Duration::from_millis(50));

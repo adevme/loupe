@@ -140,6 +140,7 @@ impl App {
     pub(crate) fn toggle_preview(&mut self, id: ClipId) {
         if self.preview.as_ref().is_some_and(|preview| preview.clip == id) {
             self.stop_preview();
+
             return;
         }
         self.stop_preview();

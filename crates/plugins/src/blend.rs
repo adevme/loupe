@@ -14,8 +14,10 @@ impl Dry {
 
     pub fn room_for(&mut self, latency: usize, block: usize) {
         let want = (latency + block.max(1)).max(1);
+
         if self.held != latency || self.kept.len() < want {
             self.kept.clear();
+
             if self.kept.capacity() < want {
                 self.kept.reserve(want * ROOM_TO_GROW);
             }
@@ -34,6 +36,7 @@ impl Dry {
         let wet = mix.clamp(0.0, 1.0);
         let dry = 1.0 - wet;
         let room = self.kept.len();
+
         for (at, frame) in audio.iter_mut().enumerate() {
             let was = self.spare.get(at).copied().unwrap_or([0.0; 2]);
             self.kept[self.at] = was;

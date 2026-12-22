@@ -15,6 +15,7 @@ fn the_window_questions_are_answered_at_once_without_waiting_on_the_window() {
     let mut input = child.stdin.take().expect("a way in");
     let mut output = BufReader::new(child.stdout.take().expect("a way out"));
     let began = Instant::now();
+
     for ask in [Ask::OnTrack("Vox".into(), 3), Ask::Called("Auto-Tune".into()), Ask::Show] {
         ask.write(&mut input).expect("the host listens");
     }

@@ -36,12 +36,14 @@ fn tone(frames: usize) -> Vec<[f32; 2]> {
 fn a_block_longer_than_the_plugin_was_prepared_for_is_processed_all_the_way_through() {
     let (Some(host), Some(_)) = (host(), calf()) else { return };
     let feed = tone(PREPARED * 4);
+
     for plugin in CALF_PLUGINS {
         let mut whole = on_its_own(&host, Ceiling::of(64).squeeze_in(), &order(plugin)).expect("the plugin opens").host;
         let mut pieces = on_its_own(&host, Ceiling::of(64).squeeze_in(), &order(plugin)).expect("the plugin opens again").host;
         let mut at_once = feed.clone();
         whole.run(&mut at_once).expect("one long block runs");
         let mut in_parts = Vec::new();
+
         for part in feed.chunks(PREPARED) {
             let mut piece = part.to_vec();
             pieces.run(&mut piece).expect("a prepared block runs");

@@ -219,6 +219,7 @@ fn memory_of_this_computer() -> Option<Memory> {
         available_virtual: 0,
         available_extended_virtual: 0,
     };
+
     if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
         return None;
     }
@@ -263,6 +264,7 @@ mod tests {
         let ceiling = Ceiling::measuring(his_pc);
         let mut seats: Vec<Seat> = (0..538).map(|_| ceiling.take_a_seat().expect("538 hosts fit in 90 GB of free commit")).collect();
         assert_eq!(ceiling.running(), 538);
+
         for seat in seats.iter_mut() {
             seat.settle();
         }

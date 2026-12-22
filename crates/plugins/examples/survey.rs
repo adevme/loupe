@@ -9,6 +9,7 @@ fn main() {
     let found = loupe_plugins::everything();
     let mut opened = 0;
     let mut refused = 0;
+
     for one in &found {
         if one.format == loupe_plugins::Format::Stock {
             continue;
@@ -20,6 +21,7 @@ fn main() {
                 rack.process(&mut audio);
                 let top = audio.iter().fold(0.0f32, |most, frame| most.max(frame[0].abs()));
                 let alive = rack.slots()[0].trouble.is_none();
+
                 if alive {
                     opened += 1;
                     println!("OK   {:<34} {:>5} out {top:.4}", one.name, one.format.label());

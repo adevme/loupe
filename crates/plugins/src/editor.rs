@@ -21,9 +21,11 @@ impl vst3::Steinberg::IPlugFrameTrait for Frame {
         }
         let asked = unsafe { *new_size };
         let (width, height) = (asked.right - asked.left, asked.bottom - asked.top);
+
         if let Ok(mut held) = self.wanted.lock() {
             *held = Some((width.max(1), height.max(1)));
         }
+
         if let Some(view) = unsafe { ComPtr::from_raw(view) } {
             unsafe { view.onSize(new_size) };
             std::mem::forget(view);
@@ -85,6 +87,7 @@ impl IComponentHandlerTrait for Quiet {
     unsafe fn performEdit(&self, id: u32, value: f64) -> i32 {
         self.touched.store(true, std::sync::atomic::Ordering::Relaxed);
         self.heard.store(true, std::sync::atomic::Ordering::Relaxed);
+
         if let Some(turns) = self.turns.borrow().as_ref() {
             turns.set(id, value);
         }
@@ -130,8 +133,10 @@ impl Editor {
                 }
                 _ => None,
             };
+
             if !settings.is_empty() {
                 let wrapper = crate::stream::Bytes::holding(settings.to_vec());
+
                 if let Some(stream) = wrapper.as_com_ref::<vst3::Steinberg::IBStream>() {
                     controller.setComponentState(stream.as_ptr());
                 }
@@ -146,6 +151,7 @@ impl Editor {
     ) -> Result<Self, String> {
         unsafe {
             let handler = ComWrapper::new(Quiet::new());
+
             if let Some(reference) = handler.as_com_ref::<IComponentHandler>() {
                 controller.setComponentHandler(reference.as_ptr());
             }
@@ -155,9 +161,11 @@ impl Editor {
                     one.disconnect(other.as_ptr());
                     other.disconnect(one.as_ptr());
                 }
+
                 return Err("this plugin has no window".into());
             };
             let frame = ComWrapper::new(Frame { wanted: std::sync::Mutex::new(None) });
+
             if let Some(reference) = frame.as_com_ref::<vst3::Steinberg::IPlugFrame>() {
                 view.setFrame(reference.as_ptr());
             }
@@ -251,6 +259,7 @@ impl Drop for Editor {
         unsafe {
             self.view.setFrame(std::ptr::null_mut());
             self.view.removed();
+
             if let Some((one, other)) = self.links.take() {
                 one.disconnect(other.as_ptr());
                 other.disconnect(one.as_ptr());
@@ -276,16 +285,19 @@ impl Editor {
     ) -> Result<Self, String> {
         unsafe {
             let handler = ComWrapper::new(Quiet::new());
+
             if let Some(reference) = handler.as_com_ref::<IComponentHandler>() {
                 controller.setComponentHandler(reference.as_ptr());
             }
             let mut raw = controller.createView(b"editor\0".as_ptr() as *const i8);
+
             if raw.is_null() {
                 controller.initialize(context);
                 raw = controller.createView(b"editor\0".as_ptr() as *const i8);
             }
             let view: ComPtr<IPlugView> = ComPtr::from_raw(raw).ok_or("this plugin has no window")?;
             let frame = ComWrapper::new(Frame { wanted: std::sync::Mutex::new(None) });
+
             if let Some(reference) = frame.as_com_ref::<vst3::Steinberg::IPlugFrame>() {
                 view.setFrame(reference.as_ptr());
             }
@@ -328,10 +340,12 @@ impl vst3::Steinberg::Vst::IAttributeListTrait for Facts {
         if value.is_null() {
             return kResultFalse;
         }
+
         if key_is(id, "channel index") {
             *value = self.index;
             return kResultOk;
         }
+
         if key_is(id, "channel index namespace length") {
             *value = 0;
             return kResultOk;
@@ -357,6 +371,7 @@ impl vst3::Steinberg::Vst::IAttributeListTrait for Facts {
         }
         let room = (size as usize / 2).saturating_sub(1);
         let count = self.name.len().saturating_sub(1).min(room);
+
         for (at, letter) in self.name.iter().take(count).enumerate() {
             *string.add(at) = *letter;
         }
@@ -381,6 +396,7 @@ mod tests {
     fn a_knob_moved_in_the_window_is_heard_once_and_still_counts_as_a_touch() {
         let quiet = Quiet::new();
         assert!(!quiet.heard_an_edit() && !quiet.was_touched());
+
         for value in [0.1, 0.2, 0.3] {
             unsafe { quiet.performEdit(7, value) };
         }

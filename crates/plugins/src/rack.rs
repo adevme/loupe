@@ -56,8 +56,10 @@ impl Dry {
 
     fn room_for(&mut self, latency: usize, block: usize) {
         let want = (latency + block.max(1)).max(1);
+
         if self.held != latency || self.kept.len() < want {
             self.kept.clear();
+
             if self.kept.capacity() < want {
                 self.kept.reserve(want * crate::blend::ROOM_TO_GROW);
             }
@@ -76,6 +78,7 @@ impl Dry {
         let wet = mix.clamp(0.0, 1.0);
         let dry = 1.0 - wet;
         let room = self.kept.len();
+
         for (at, frame) in audio.iter_mut().enumerate() {
             let was = self.spare.get(at).copied().unwrap_or([0.0; 2]);
             self.kept[self.at] = was;
@@ -92,6 +95,7 @@ impl Dry {
             return;
         }
         let room = self.kept.len();
+
         for at in 0..frames {
             self.kept[self.at] = self.spare.get(at).copied().unwrap_or([0.0; 2]);
             self.at = (self.at + 1) % room;
@@ -143,6 +147,7 @@ impl Slot {
         if !self.may_doze() {
             return false;
         }
+
         if loudest(audio) > QUIET {
             self.quiet_for = 0;
             return false;
@@ -152,6 +157,7 @@ impl Slot {
 
     fn note_what_came_out(&mut self, audio: &[[f32; 2]], rate: u32) {
         let enough = self.quiet_long_enough(rate);
+
         if loudest(audio) > QUIET {
             self.quiet_for = 0;
             return;
@@ -177,6 +183,7 @@ impl Slot {
 
     fn lose_its_host(&mut self, at: usize, why: String, crashed: bool) -> Option<Fallen> {
         let host = self.host.take();
+
         if crashed {
             self.trouble = Some(why.clone());
             return Some(Fallen { slot: at, name: self.name.clone(), why, crashed, host });
@@ -292,8 +299,10 @@ impl Rack {
             }
             None => true,
         };
+
         if moved_on {
             let song = self.song;
+
             for slot in self.slots.iter_mut() {
                 if let Some(host) = slot.host.as_mut() {
                     let _ = host.tell(Ask::Timing(song));
@@ -302,6 +311,7 @@ impl Rack {
             self.told = Some(song);
             self.since = 0;
         }
+
         if self.song.playing {
             self.since += frames as i64;
         }
@@ -322,6 +332,7 @@ impl Rack {
     pub fn hand_on_fallen(&mut self, mut give: impl FnMut(Fallen) -> Result<(), Fallen>) {
         while !self.fallen.is_empty() {
             let next = self.fallen.remove(0);
+
             if let Err(kept) = give(next) {
                 self.fallen.insert(0, kept);
                 return;
@@ -335,6 +346,7 @@ impl Rack {
 
     fn lost_host(&mut self, slot: usize, why: String, fell: bool) {
         let Some(found) = self.slots.get_mut(slot) else { return };
+
         if let Some(fallen) = found.lose_its_host(slot, why, fell) {
             self.fallen.push(fallen);
         }
@@ -376,6 +388,7 @@ impl Rack {
             always_awake: false,
             quiet_for: 0,
         };
+
         if is_built_in(&slot.path) {
             match self.make_built(slot.index) {
                 Ok(made) => {
@@ -420,6 +433,7 @@ impl Rack {
     pub fn tweak(&mut self, slot: usize, knob: usize, value: f32) {
         let Some(found) = self.slots.get_mut(slot) else { return };
         found.quiet_for = 0;
+
         if let Some(made) = found.built.as_mut() {
             made.set(knob, value);
             return;
@@ -430,9 +444,11 @@ impl Rack {
     pub fn automate(&mut self, slot: usize, knob: usize, value: f32) {
         let Some(found) = self.slots.get_mut(slot) else { return };
         found.quiet_for = 0;
+
         if let Some(made) = found.built.as_mut() {
             let Some(param) = made.params().get(knob).copied() else { return };
             made.set(knob, param.from_position(value));
+
             return;
         }
         self.turn_in_the_host(slot, knob, value);
@@ -472,6 +488,7 @@ impl Rack {
 
     pub fn knobs(&mut self, slot: usize) -> Vec<String> {
         let Some(found) = self.slots.get_mut(slot) else { return Vec::new() };
+
         if let Some(made) = found.built.as_ref() {
             return made.params().iter().map(|param| param.name.to_string()).collect();
         }
@@ -487,13 +504,16 @@ impl Rack {
         self.tweak(slot, knob, value);
         let quiet = self.block.max(1);
         let mut saved = before.clone();
+
         for tries in 0..SETTLING_BLOCKS {
             let host = self.slots.get_mut(slot)?.host.as_mut()?;
             host.run(&mut vec![[0.0; 2]; quiet]).ok()?;
             saved = self.save(slot)?;
+
             if saved != before {
                 break;
             }
+
             if tries >= BLOCKS_BEFORE_WAITING {
                 std::thread::sleep(SETTLING_WAIT);
             }
@@ -539,6 +559,7 @@ impl Rack {
             return;
         }
         self.off = bypassed;
+
         for slot in self.slots.iter_mut() {
             slot.quiet_for = 0;
         }
@@ -595,8 +616,10 @@ impl Rack {
             .map(|(at, _)| at)
             .collect();
         let mut troubles = Vec::new();
+
         for slot in waiting {
             self.slots[slot].wanted_open = false;
+
             if let Err(why) = self.show(slot) {
                 troubles.push(why);
             }
@@ -606,12 +629,14 @@ impl Rack {
 
     pub fn show(&mut self, slot: usize) -> Result<(), String> {
         self.take_arrivals();
+
         if let Some(found) = self.slots.get_mut(slot) {
             if found.on_its_way() {
                 found.wanted_open = true;
                 return Ok(());
             }
         }
+
         if let Some(host) = self.slots.get(slot).and_then(|found| found.host.as_ref()) {
             host.may_come_forward();
         }
@@ -621,9 +646,11 @@ impl Rack {
     pub fn show_on_time(&mut self, slot: usize, named: Option<(&str, i64, &str)>) {
         self.take_arrivals();
         let Some(found) = self.slots.get_mut(slot) else { return };
+
         if found.built.is_some() {
             return;
         }
+
         if found.on_its_way() {
             found.wanted_open = true;
             return;
@@ -631,6 +658,7 @@ impl Rack {
         let Some(host) = found.host.as_mut() else { return };
         host.may_come_forward();
         let mut asks = Vec::with_capacity(3);
+
         if let Some((track, seat, label)) = named {
             asks.push(Ask::OnTrack(track.to_string(), seat));
             asks.push(Ask::Called(label.to_string()));
@@ -676,6 +704,7 @@ impl Rack {
 
     fn tell(&mut self, slot: usize, ask: Ask) -> Result<(), String> {
         let found = self.slots.get_mut(slot).ok_or("there is no such slot")?;
+
         if found.built.is_some() {
             return Err("the built in plugins do not have their own window yet".into());
         }
@@ -714,6 +743,7 @@ impl Rack {
             asking.into_iter().filter_map(|one| one.join().ok()).collect()
         });
         let mut found = Vec::new();
+
         for (at, kept) in asked {
             match kept {
                 Kept::Settings(state) => found.push((at, state)),
@@ -789,6 +819,7 @@ impl Rack {
         self.region = region;
         let mut troubles = Vec::new();
         let Some(wanted) = self.region.clone() else { return troubles };
+
         for slot in self.slots.iter_mut() {
             if !slot.ara || slot.placed.as_ref() == Some(&wanted) {
                 continue;
@@ -820,6 +851,7 @@ impl Rack {
         self.take_arrivals();
         self.pass_the_time_on(audio.len());
         let block = audio.len();
+
         if self.off {
             self.hold_the_line(audio, takes);
             return;
@@ -827,24 +859,29 @@ impl Rack {
         let rate = self.rate;
         let deadline = self.on_time.then(|| self.deadline(block));
         let mut late = 0;
+
         for (which, slot) in self.slots.iter_mut().enumerate() {
             if slot.record != takes || slot.bypassed || slot.trouble.is_some() {
                 continue;
             }
             let blending = slot.mix < 1.0;
             let remembering = blending || slot.host.is_some();
+
             if remembering {
                 slot.dry.room_for(slot.latency, block);
                 slot.dry.remember(audio);
             }
+
             if slot.dozes_through(audio, rate) {
                 if remembering {
                     slot.dry.slide(block);
                 }
                 continue;
             }
+
             if let Some(made) = slot.built.as_mut() {
                 made.process(audio);
+
                 if blending {
                     slot.dry.blend(audio, slot.mix);
                 }
@@ -858,8 +895,10 @@ impl Rack {
                 Some(at) if slot.ara => host.run_within(audio, &[], Some(at), within),
                 _ => host.run_within(audio, side, None, within),
             };
+
             if let Some(clock) = clock {
                 let took = clock.elapsed();
+
                 if took > SLOW_SLOT {
                     note_slow_slot(&slot.name, took);
                 }
@@ -879,6 +918,7 @@ impl Rack {
                 }
                 Err(why) => {
                     let fell = host.gone();
+
                     if let Some(fallen) = slot.lose_its_host(which, why, fell) {
                         self.fallen.push(fallen);
                     }
@@ -891,6 +931,7 @@ impl Rack {
     pub fn reconcile(&mut self, want: &[Wanted]) -> Vec<String> {
         let mut pool: Vec<Slot> = self.slots.drain(..).collect();
         let mut troubles = Vec::new();
+
         for Wanted { path, index, name, bypassed, state, record, mix } in want {
             let found = pool.iter().position(|slot| &slot.path == path && slot.index == *index && slot.working());
             match found {
@@ -901,6 +942,7 @@ impl Rack {
                     slot.mix = *mix;
                     slot.record = *record;
                     slot.quiet_for = 0;
+
                     if let Some(made) = slot.built.as_mut() {
                         put_knobs_it_still_has(made.as_mut(), state);
                     } else if !state.is_empty() && *state != slot.known {
@@ -943,6 +985,7 @@ impl Rack {
                         always_awake: false,
                         quiet_for: 0,
                     };
+
                     if is_built_in(path) {
                         match self.make_built(*index) {
                             Ok(mut made) => {
@@ -1004,8 +1047,10 @@ impl Rack {
 
     fn take_what_moved(&mut self) {
         let block = self.block;
+
         for slot in self.slots.iter_mut() {
             let mut now = None;
+
             if let Some(host) = slot.host.as_ref() {
                 while let Some((_, frames)) = host.latency_moved() {
                     now = Some(frames);
@@ -1013,6 +1058,7 @@ impl Rack {
             }
             let Some(frames) = now.filter(|frames| *frames != slot.latency) else { continue };
             slot.latency = frames;
+
             if slot.mix < 1.0 {
                 slot.dry.room_for(frames, block);
             }
@@ -1022,6 +1068,7 @@ impl Rack {
     fn take_arrivals(&mut self) {
         self.take_what_moved();
         let mut arrived = false;
+
         for (at, slot) in self.slots.iter_mut().enumerate() {
             let Some(waiting) = slot.coming.as_ref() else { continue };
             match waiting.try_recv() {
@@ -1035,6 +1082,7 @@ impl Rack {
                 Ok(Err((why, fell))) => {
                     slot.trouble = Some(why.clone());
                     slot.coming = None;
+
                     if fell {
                         self.fallen.push(Fallen { slot: at, name: slot.name.clone(), why, crashed: true, host: None });
                     }
@@ -1046,6 +1094,7 @@ impl Rack {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
+
         if arrived {
             self.take_what_moved();
         }
@@ -1075,6 +1124,7 @@ impl Rack {
     pub fn load_held_back(&mut self, slot: usize) -> Result<(), String> {
         let seat = self.ceiling.squeeze_in();
         let found = self.slots.get_mut(slot).ok_or("there is no such slot")?;
+
         if !found.held_back {
             return Err("that plugin is not waiting for room".into());
         }
@@ -1150,6 +1200,7 @@ mod tests {
         assert!(rack.slots()[1].bypassed);
         let mut audio = vec![[0.0; 2]; 64];
         let gave_up = std::time::Instant::now();
+
         while rack.slots().iter().any(|slot| slot.on_its_way()) {
             assert!(gave_up.elapsed() < std::time::Duration::from_secs(5), "the plugins never answered");
             rack.process(&mut audio);
@@ -1192,6 +1243,7 @@ pub fn is_built_in(path: &Path) -> bool {
 
 fn take_knobs(effect: &dyn loupe_stock::Effect) -> Vec<u8> {
     let mut out = Vec::with_capacity(effect.params().len() * 4);
+
     for index in 0..effect.params().len() {
         out.extend_from_slice(&effect.value(index).to_le_bytes());
     }
@@ -1202,6 +1254,7 @@ fn put_knobs_it_still_has(effect: &mut dyn loupe_stock::Effect, state: &[u8]) {
     if state.len() % 4 != 0 || state.len() > effect.params().len() * 4 {
         return;
     }
+
     for (index, four) in state.chunks_exact(4).enumerate() {
         effect.set(index, f32::from_le_bytes([four[0], four[1], four[2], four[3]]));
     }
@@ -1226,6 +1279,7 @@ mod dozing_tests {
 
     fn rack_of(plugins: &[usize]) -> Rack {
         let mut rack = Rack::new(PathBuf::from("no-host-here"), RATE, BLOCK);
+
         for index in plugins {
             rack.add(Path::new(crate::BUILT_IN), *index, loupe_stock::NAMES[*index]).expect("it loads");
         }
@@ -1234,6 +1288,7 @@ mod dozing_tests {
 
     fn kept_awake(plugins: &[usize]) -> Rack {
         let mut rack = rack_of(plugins);
+
         for slot in rack.slots.iter_mut() {
             slot.always_awake = true;
         }
@@ -1242,6 +1297,7 @@ mod dozing_tests {
 
     fn let_it_doze(plugins: &[usize]) -> Rack {
         let mut rack = rack_of(plugins);
+
         for slot in rack.slots.iter_mut() {
             slot.always_awake = false;
         }
@@ -1264,6 +1320,7 @@ mod dozing_tests {
 
     fn render(rack: &mut Rack, song: &[[f32; 2]]) -> Vec<[f32; 2]> {
         let mut out = Vec::with_capacity(song.len());
+
         for mut block in blocks_of(song) {
             rack.process(&mut block);
             out.extend_from_slice(&block);
@@ -1281,6 +1338,7 @@ mod dozing_tests {
         let gap = RATE as usize * (QUIET_SECONDS_BEFORE_DOZING as usize + 4);
         let sound = RATE as usize / 2;
         let mut song = Vec::new();
+
         for round in 0..3 {
             song.extend(tone(sound, round * sound));
             song.extend(std::iter::repeat_n([0.0f32; 2], gap));
@@ -1339,6 +1397,7 @@ mod dozing_tests {
     #[test]
     fn no_stock_plugin_clicks_when_it_wakes() {
         let song = song_with_gaps();
+
         for index in 0..loupe_stock::NAMES.len() {
             let dozing = render(&mut let_it_doze(&[index]), &song);
             let awake = render(&mut kept_awake(&[index]), &song);
@@ -1355,6 +1414,7 @@ mod dozing_tests {
         let mut played = tone(BLOCK, 0);
         rack.process(&mut played);
         assert_eq!(rack.dozing(), 0, "a chain with sound in it must not doze");
+
         for _ in 0..quiet / BLOCK {
             let mut nothing = vec![[0.0f32; 2]; BLOCK];
             rack.process(&mut nothing);
@@ -1371,6 +1431,7 @@ mod dozing_tests {
             let clocked = rack_of(&[index]);
             assert!(clocked.slots()[0].always_awake, "{} would come back out of step", loupe_stock::NAMES[index]);
         }
+
         for index in [COMPRESSOR, LIMITER, SATURATION, GATE, TRANSIENT, DELAY, REVERB] {
             let plain = rack_of(&[index]);
             assert!(!plain.slots()[0].always_awake, "{} has no reason to stay awake", loupe_stock::NAMES[index]);
@@ -1446,6 +1507,7 @@ mod dozing_tests {
         assert_eq!(rack.takes_latency(), latency);
         let song = a_click(BLOCK * 8, BLOCK);
         let mut out = Vec::with_capacity(song.len());
+
         for mut block in blocks_of(&song) {
             rack.process_takes(&mut block);
             out.extend_from_slice(&block);
@@ -1455,6 +1517,7 @@ mod dozing_tests {
 
     fn heard_live(rack: &mut Rack, song: &[[f32; 2]], takes: bool) -> Vec<[f32; 2]> {
         let mut out = Vec::with_capacity(song.len());
+
         for mut block in blocks_of(song) {
             match takes {
                 true => rack.hear_takes(&mut block),
@@ -1565,6 +1628,7 @@ mod dozing_tests {
         }];
         let mut rack = Rack::new(PathBuf::from("no-host-here"), RATE, BLOCK);
         assert!(rack.reconcile(&want).is_empty());
+
         for _ in 0..RATE as usize * 4 / BLOCK {
             let mut nothing = vec![[0.0f32; 2]; BLOCK];
             rack.process_takes(&mut nothing);
@@ -1650,6 +1714,7 @@ struct Order {
 fn open_on_a_thread(host: &Path, order: Order, seat: Seat) -> Arrived {
     let Order { path, index, rate, block, region, state } = order;
     let mut sandbox = Sandbox::start_in_a_seat(host, seat).map_err(|why| (why, false))?;
+
     if let Some(region) = region {
         let placed = sandbox.ask(Ask::Region(region)).and_then(|reply| match reply {
             Reply::Fine => Ok(()),
@@ -1702,6 +1767,7 @@ mod fallen_tests {
     fn play_until_settled(rack: &mut Rack) {
         let mut audio = vec![[0.25; 2]; 64];
         let gave_up = std::time::Instant::now();
+
         while rack.slots().iter().any(|slot| slot.on_its_way()) {
             assert!(gave_up.elapsed() < std::time::Duration::from_secs(10), "the plugin never answered");
             rack.process(&mut audio);
@@ -1767,6 +1833,7 @@ mod fallen_tests {
         assert!(rack.show(0).is_ok(), "the window is wanted as soon as the plugin is there");
         let gave_up = std::time::Instant::now();
         let mut troubles = Vec::new();
+
         while troubles.is_empty() {
             assert!(gave_up.elapsed() < std::time::Duration::from_secs(10), "the window was never asked for");
             troubles = rack.open_waiting();
@@ -1787,6 +1854,7 @@ mod fallen_tests {
 
     fn settle_within(rack: &mut Rack, how_long: std::time::Duration) {
         let gave_up = std::time::Instant::now();
+
         while rack.slots().iter().any(|slot| slot.on_its_way()) {
             assert!(gave_up.elapsed() < how_long, "the plugins never settled");
             rack.ready();
@@ -1836,6 +1904,7 @@ mod fallen_tests {
         let mut rack = Rack::new(script.to_path_buf(), 48_000, block);
         assert!(rack.reconcile(&[wanted("Oversampler")]).is_empty());
         let gave_up = std::time::Instant::now();
+
         while rack.slots().iter().any(|slot| slot.on_its_way()) {
             assert!(gave_up.elapsed() < std::time::Duration::from_secs(10), "the plugin never loaded");
             rack.ready();
@@ -1869,6 +1938,7 @@ mod fallen_tests {
         let oversampled = Wanted { state: vec![4, 0], ..wanted("Pro-C 2 at 4x") };
         assert!(rack.reconcile(&[oversampled]).is_empty());
         let gave_up = std::time::Instant::now();
+
         while !rack.ready() {
             assert!(gave_up.elapsed() < std::time::Duration::from_secs(10), "the plugin never loaded");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1885,6 +1955,7 @@ mod fallen_tests {
         let mut audio = vec![[0.25; 2]; 64];
         rack.process(&mut audio);
         let room = rack.slots[0].dry.kept.capacity();
+
         for _ in 0..4 {
             let mut audio = vec![[0.25; 2]; 64];
             rack.process(&mut audio);
@@ -1944,6 +2015,7 @@ mod fallen_tests {
         let gave_up = std::time::Instant::now();
         let mut slowest = std::time::Duration::ZERO;
         let mut blocks = 0;
+
         while gave_up.elapsed() < std::time::Duration::from_millis(900) {
             let mut audio = vec![[0.5; 2]; 64];
             let began = std::time::Instant::now();
@@ -1973,6 +2045,7 @@ mod fallen_tests {
             let mut audio = vec![[0.5; 2]; 64];
             rack.process(&mut audio);
             assert!(rack.slots()[0].trouble.is_none(), "{:?}", rack.slots()[0].trouble);
+
             if audio != vec![[0.5; 2]; 64] {
                 assert_eq!(audio, vec![[0.0; 2]; 64], "what came back was not the host's answer");
                 break;
@@ -1992,6 +2065,7 @@ mod fallen_tests {
         let mut rack = kept_in_time(&script);
         let song = a_click(64 * 6, 64);
         let mut heard = Vec::new();
+
         for block in song.chunks(64) {
             let mut audio = block.to_vec();
             rack.process(&mut audio);
@@ -2026,6 +2100,7 @@ mod fallen_tests {
         assert!(began.elapsed() < std::time::Duration::from_millis(50), "asking for the window waited {:?}", began.elapsed());
         let gave_up = std::time::Instant::now();
         let mut slowest = std::time::Duration::ZERO;
+
         while gave_up.elapsed() < std::time::Duration::from_millis(700) {
             let mut audio = vec![[0.5; 2]; 64];
             let began = std::time::Instant::now();
@@ -2035,6 +2110,7 @@ mod fallen_tests {
         }
         assert!(slowest < std::time::Duration::from_millis(50), "a block waited {slowest:?} behind the window");
         let late = rack.late_replies();
+
         for _ in 0..20 {
             rack.process(&mut vec![[0.5; 2]; 64]);
         }
@@ -2047,11 +2123,13 @@ mod fallen_tests {
     fn a_window_asked_for_on_time_from_a_quick_host_keeps_every_block_in_time() {
         let script = showing_host("quick-window", "printf 'fine\\n'");
         let mut rack = kept_in_time(&script);
+
         for _ in 0..10 {
             rack.process(&mut vec![[0.5; 2]; 64]);
         }
         let late = rack.late_replies();
         rack.show_on_time(0, Some(("Vox", 0, "Auto-Tune")));
+
         for _ in 0..20 {
             rack.process(&mut vec![[0.5; 2]; 64]);
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -2067,6 +2145,7 @@ mod fallen_tests {
         rack.show_on_time(0, None);
         let gave_up = std::time::Instant::now();
         let mut told = false;
+
         while !told && gave_up.elapsed() < std::time::Duration::from_secs(5) {
             rack.process(&mut vec![[0.5; 2]; 64]);
             told = crate::sandbox::windows_that_failed().iter().any(|why| why == "the rack test plugin has no window");
@@ -2158,6 +2237,7 @@ mod blending {
         let mut dry = Dry::empty();
         let song: Vec<[f32; 2]> = (0..frames).map(|frame| if frame == at { [1.0, 1.0] } else { [0.0, 0.0] }).collect();
         let mut out = Vec::new();
+
         for (which, lot) in song.chunks(block).enumerate() {
             let latency = waited[which.min(waited.len() - 1)];
             dry.room_for(told[which.min(told.len() - 1)], block);
@@ -2172,6 +2252,7 @@ mod blending {
                 })
                 .collect();
             dry.blend(&mut wet, mix);
+
             for (frame, heard) in wet.iter().enumerate() {
                 if heard[0].abs() > 0.001 {
                     out.push((which * block + frame, heard[0]));
@@ -2201,6 +2282,7 @@ mod blending {
         dry.room_for(64, block);
         let room = dry.kept.capacity();
         let spare = dry.spare.capacity();
+
         for latency in [128, 1_024, 2_048, 4_096, 8_192, 64] {
             dry.room_for(latency, block);
             assert_eq!(dry.kept.capacity(), room, "moving to {latency} went looking for memory");
@@ -2234,6 +2316,7 @@ mod real_plugin_tests {
         assert!(rack.reconcile(&[wanted.clone()]).is_empty());
         let mut audio = vec![[0.0; 2]; 64];
         let gave_up = std::time::Instant::now();
+
         while rack.slots()[0].on_its_way() {
             assert!(gave_up.elapsed() < std::time::Duration::from_secs(20), "the plugin never loaded");
             rack.process(&mut audio);
@@ -2256,6 +2339,7 @@ mod real_plugin_tests {
         let after = rack.turn_and_save(0, knob, target).unwrap();
         assert_ne!(before, after, "the saved settings carry the turn");
         assert!((rack.readings(0)[knob].value - target).abs() < 0.01);
+
         if named.is_some() {
             let shown = rack.readings(0)[knob].text.clone();
             assert_eq!(crate::wording::number_in(&shown), crate::wording::number_in(&asked), "{asked} shows as {shown}");
@@ -2331,6 +2415,7 @@ pub fn wave_them_all_off() {
         Ok(mut crew) => crew.drain(..).collect(),
         Err(_) => return,
     };
+
     for hand in waiting {
         let _ = hand.join();
     }
@@ -2383,6 +2468,7 @@ mod closing_tests {
 
     fn running(host: &Path, racks: usize, each: usize) -> Vec<Rack> {
         let mut out = Vec::new();
+
         for which in 0..racks {
             let mut rack = Rack::with_room_for(host.to_path_buf(), 48_000, 64, each + 1);
             let want: Vec<Wanted> = (0..each).map(|slot| asked_for(&format!("Plug {which}-{slot}"))).collect();
@@ -2390,8 +2476,10 @@ mod closing_tests {
             out.push(rack);
         }
         let gave_up = Instant::now();
+
         while out.iter().any(|rack| rack.slots().iter().any(|slot| slot.on_its_way())) {
             assert!(gave_up.elapsed() < Duration::from_secs(60), "the fake hosts never started");
+
             for rack in out.iter_mut() {
                 rack.ready();
             }
@@ -2407,6 +2495,7 @@ mod closing_tests {
 
     fn nobody_left(hosts: &[u32]) {
         let gave_up = Instant::now();
+
         while let Some(pid) = hosts.iter().copied().find(|pid| still_about(*pid)) {
             assert!(gave_up.elapsed() < Duration::from_secs(5), "host {pid} was left behind");
             std::thread::sleep(Duration::from_millis(10));
@@ -2549,6 +2638,7 @@ mod timing_tests {
             Wanted { path: PathBuf::from("/nowhere/Sync.vst3"), index: 0, name: "Sync".into(), bypassed: false, state: Vec::new(), record: false, mix: 1.0 };
         assert!(rack.reconcile(&[wanted]).is_empty());
         let gave_up = std::time::Instant::now();
+
         while rack.slots()[0].on_its_way() {
             assert!(gave_up.elapsed() < std::time::Duration::from_secs(60), "the fake host never started");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -2574,6 +2664,7 @@ mod timing_tests {
         let mut rack = one_plugin_running(&fake.0);
         let mut audio = vec![[0.0f32; 2]; 1];
         let mut song = Song { at: 0, tempo: 120.0, beats: 4, beat_unit: 4, playing: true, recording: false };
+
         for block in 0..8 {
             song.at = block;
             rack.told_the_time(song);

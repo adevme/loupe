@@ -32,6 +32,7 @@ const fn iid(a: u32, b: u32, c: u32, d: u32) -> [u8; 16] {
     let raw = vst3::uid(a, b, c, d);
     let mut out = [0u8; 16];
     let mut at = 0;
+
     while at < 16 {
         out[at] = raw[at] as u8;
         at += 1;
@@ -392,6 +393,7 @@ pub unsafe fn ask_for<V>(object: *mut vst3::Steinberg::FUnknown, id: &[u8; 16]) 
     let mut found: *mut c_void = std::ptr::null_mut();
     let tuid = id.map(|byte| byte as i8);
     let asked = ((*(*object).vtbl).queryInterface)(object, &tuid, &mut found);
+
     if asked != vst3::Steinberg::kResultOk || found.is_null() {
         return None;
     }

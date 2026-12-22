@@ -41,6 +41,7 @@ pub fn band_knob(band: usize, which: usize) -> usize {
 pub fn reduction_db(level_db: f32, threshold: f32, ratio: f32) -> f32 {
     let slope = 1.0 / ratio - 1.0;
     let over = level_db - threshold;
+
     if 2.0 * over <= -KNEE_DB {
         0.0
     } else if 2.0 * over.abs() < KNEE_DB {
@@ -148,6 +149,7 @@ impl Multiband {
         self.low_cut = [low_pass, high_pass];
         let (low_pass, high_pass) = pair(high_hz, self.rate);
         self.high_cut = [low_pass, high_pass];
+
         for (index, band) in self.bands.iter_mut().enumerate() {
             band.threshold = self.values.get(band_knob(index, 0));
             band.ratio = self.values.get(band_knob(index, 1));
@@ -204,6 +206,7 @@ impl Effect for Multiband {
         self.first.reset();
         self.second.reset();
         self.line_up.reset();
+
         for band in &mut self.bands {
             band.reduction = 0.0;
         }
@@ -215,8 +218,10 @@ impl Effect for Multiband {
         if self.values.take_change() {
             self.read_knobs();
         }
+
         for frame in audio.iter_mut() {
             let mut parts = [[0.0f32; 2]; BANDS];
+
             for channel in 0..2 {
                 let x = frame[channel];
                 let (low, rest) = self.first.run(&self.low_cut[0], &self.low_cut[1], channel, x);
@@ -229,6 +234,7 @@ impl Effect for Multiband {
             let mix = self.mix.next();
             let output = self.output.next();
             let mut wet = [0.0f32; 2];
+
             for (index, band) in self.bands.iter_mut().enumerate() {
                 let part = parts[index];
                 let level = db_of(part[0].abs().max(part[1].abs()));
@@ -237,16 +243,19 @@ impl Effect for Multiband {
                 band.reduction = wanted + (band.reduction - wanted) * speed;
                 let gain = gain_of(band.reduction) * band.gain;
                 self.deepest[index] = self.deepest[index].min(band.reduction);
+
                 if self.solo == 0 || self.solo == index + 1 {
                     wet[0] += part[0] * gain;
                     wet[1] += part[1] * gain;
                 }
             }
             let dry_part = if self.solo == 0 { *frame } else { parts[self.solo - 1] };
+
             for channel in 0..2 {
                 frame[channel] = (dry_part[channel] + (wet[channel] - dry_part[channel]) * mix) * output;
             }
             self.counted += 1;
+
             if self.counted >= self.every {
                 self.history.push(Moment { input: self.deepest[0], output: self.deepest[1], reduction: self.deepest[2] });
                 self.deepest = [0.0; BANDS];
@@ -274,6 +283,7 @@ mod tests {
 
     fn untouched() -> Multiband {
         let mut multiband = Multiband::new();
+
         for band in 0..BANDS {
             multiband.set(band_knob(band, 0), 0.0);
         }

@@ -43,8 +43,10 @@ impl History {
     pub fn latest(&self, out: &mut [Moment]) {
         let end = self.written();
         let start = end.wrapping_sub(out.len());
+
         for (i, moment) in out.iter_mut().enumerate() {
             let at = start.wrapping_add(i);
+
             if end.wrapping_sub(at) > end.min(KEPT) {
                 *moment = Moment::default();
                 continue;
@@ -88,10 +90,12 @@ impl Gatherer {
     pub(crate) fn hear_change(&mut self, history: &History, input: f32, output: f32, change_db: f32) {
         self.loudest_in = self.loudest_in.max(input);
         self.loudest_out = self.loudest_out.max(output);
+
         if change_db.abs() > self.widest_db.abs() {
             self.widest_db = change_db;
         }
         self.count += 1;
+
         if self.count >= self.every {
             history.push(Moment { input: self.loudest_in, output: self.loudest_out, reduction: self.widest_db });
             self.start_again();
@@ -104,6 +108,7 @@ impl Gatherer {
         self.loudest_out = self.loudest_out.max(output);
         self.lowest_gain = self.lowest_gain.min(gain);
         self.count += 1;
+
         if self.count >= self.every {
             history.push(Moment {
                 input: self.loudest_in,
@@ -123,6 +128,7 @@ mod tests {
     fn moments_gather_the_loudest_and_the_deepest() {
         let history = History::new();
         let mut gatherer = Gatherer::new(800.0);
+
         for i in 0..8 {
             gatherer.hear(&history, i as f32 * 0.1, 0.2, 1.0 - i as f32 * 0.1);
         }

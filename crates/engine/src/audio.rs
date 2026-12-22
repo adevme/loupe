@@ -139,14 +139,17 @@ fn roll_ahead(mut asked: Consumer<Rolled>, mut done: Producer<Rolled>, wanted: A
         match asked.pop() {
             Ok(mut parcel) => {
                 let mut racks = parcel.racks.take();
+
                 if let Some(racks) = racks.as_deref_mut() {
                     racks.takes_its_time(true);
                 }
                 parcel.scratch.get_ready(&parcel.project, parcel.at, parcel.round, parcel.only, parcel.step, racks.as_deref_mut(), Some(&wanted));
+
                 if let Some(racks) = racks.as_deref_mut() {
                     racks.takes_its_time(false);
                 }
                 parcel.racks = racks;
+
                 if done.push(parcel).is_err() {
                     return;
                 }
@@ -292,6 +295,7 @@ impl Ear {
     fn let_go(&mut self, frames: usize) {
         let width = self.width;
         let Some(feed) = self.feed.as_mut() else { return };
+
         if let Ok(old) = feed.read_chunk(frames.min(feed.slots() / width) * width) {
             old.commit_all();
         }
@@ -306,6 +310,7 @@ impl Ear {
         let wanted = (frames as f64 * step).ceil() as usize;
         let waiting = self.waiting();
         let keep = wanted + self.spare;
+
         if self.filling {
             if waiting < wanted {
                 return false;
@@ -313,6 +318,7 @@ impl Ear {
             self.filling = false;
             self.start_looking();
         }
+
         if waiting > keep + self.frames_in(EAR_NEVER_BEHIND_SECONDS) {
             self.let_go(waiting - keep);
             self.start_looking();
@@ -322,6 +328,7 @@ impl Ear {
 
     fn ran_dry(&mut self) {
         self.filling = true;
+
         if self.since_dry < self.rate as f64 * EAR_DRY_AGAIN_SECONDS {
             self.spare = (self.spare + self.frames_in(EAR_SPARE_SECONDS / 2.0)).min(self.frames_in(EAR_MOST_SPARE_SECONDS));
         }
@@ -330,17 +337,21 @@ impl Ear {
 
     fn keep_close(&mut self, read: f64) {
         self.since_dry += read;
+
         if self.locked {
             self.nudge = 0.0;
             self.start_looking();
+
             return;
         }
         self.lowest = self.lowest.min(self.waiting());
         self.looked += read;
+
         if self.looked < self.rate as f64 * EAR_LOOKS_OVER_SECONDS {
             return;
         }
         let over = self.lowest as f64 - self.spare as f64;
+
         if over > self.frames_in(EAR_FAR_BEHIND_SECONDS) as f64 {
             self.let_go(over as usize);
         } else {
@@ -369,11 +380,13 @@ fn room_to_hear(ear: &mut Ear, tracks: usize, frames: usize) {
         ear.mix.resize_with(tracks, Vec::new);
         ear.sides.resize_with(tracks, Vec::new);
     }
+
     for buffer in ear.mix.iter_mut().take(tracks).chain(ear.sides.iter_mut().take(tracks)) {
         if buffer.len() < frames {
             buffer.resize(frames, [0.0; 2]);
         }
     }
+
     if ear.pre.len() < frames {
         ear.pre.resize(frames, [0.0; 2]);
     }
@@ -385,6 +398,7 @@ fn work_out_the_path(ear: &mut Ear, project: &Project) {
         && ear.armed == ear.on
         && ear.shape.len() == count
         && project.tracks.iter().zip(&ear.shape).all(|(track, known)| shape_of(track) == *known);
+
     if same {
         return;
     }
@@ -393,27 +407,33 @@ fn work_out_the_path(ear: &mut Ear, project: &Project) {
     ear.shape.extend(project.tracks.iter().map(shape_of));
     ear.depth.clear();
     ear.depth.resize(count, NOT_HEARD);
+
     for id in ear.on.iter().flatten() {
         if let Some(at) = project.tracks.iter().position(|track| track.id == *id) {
             ear.depth[at] = 0;
         }
     }
+
     for _ in 0..count {
         let mut moved = false;
+
         for at in 0..count {
             if ear.depth[at] == NOT_HEARD {
                 continue;
             }
             let next = ear.depth[at] + 1;
             let track = &project.tracks[at];
+
             for fed in track.parent.into_iter().chain(track.sends.iter().map(|send| send.to)) {
                 let Some(to) = project.tracks.iter().position(|t| t.id == fed) else { continue };
+
                 if ear.depth[to] == NOT_HEARD || ear.depth[to] < next {
                     ear.depth[to] = next;
                     moved = true;
                 }
             }
         }
+
         if !moved {
             break;
         }
@@ -521,6 +541,7 @@ impl Rt {
                         self.racks_wanted = true;
                         self.asked_back.store(true, Ordering::Relaxed);
                     }
+
                     if let Some(old) = std::mem::replace(&mut self.chains, racks) {
                         let _ = self.hand_back.push(old);
                     }
@@ -556,6 +577,7 @@ impl Rt {
                         Some((feed, rate, width)) => (Some(feed), rate, width.clamp(1, MOST_INPUTS)),
                         None => (None, 0, 1),
                     };
+
                     if let Some(old) = std::mem::replace(&mut self.ear.feed, feed) {
                         let _ = self.done_feeds.push(old);
                     }
@@ -575,6 +597,7 @@ impl Rt {
                 Msg::Endless(endless) => self.endless = endless,
                 Msg::NoteOn { track, key, velocity } => {
                     self.taped(track, key, velocity);
+
                     if self.live.len() == MOST_LIVE_NOTES {
                         self.live.remove(0);
                     }
@@ -582,6 +605,7 @@ impl Rt {
                 }
                 Msg::NoteOff { track, key } => {
                     self.taped(track, key, 0.0);
+
                     for voice in self.live.iter_mut().filter(|v| v.track == track && v.note.key == key && v.note.len == HELD) {
                         voice.note.len = voice.played.max(1);
                     }
@@ -602,6 +626,7 @@ impl Rt {
         while let Ok(event) = self.keys.pop() {
             let Some(track) = self.keys_go_to else { continue };
             self.taped(track, event.key, event.velocity);
+
             if event.velocity > 0.0 {
                 if self.live.len() == MOST_LIVE_NOTES {
                     self.live.remove(0);
@@ -620,6 +645,7 @@ impl Rt {
         let rate = self.project.rate;
         let beat = beat_frames(self.project.bpm, rate);
         let where_we_are = crate::render::Song::where_it_is(&self.project, self.pos, self.playing, self.recording);
+
         if let Some(racks) = self.chains.as_deref_mut() {
             racks.song_goes(where_we_are);
         }
@@ -627,17 +653,20 @@ impl Rt {
         let mut block = std::mem::take(&mut self.block);
         let out = &mut block[..frames];
         let mut done = 0;
+
         while done < frames {
             if self.fade == 0 {
                 if let Some(to) = self.seek.take() {
                     self.pos = to;
                     self.flowing = false;
                 }
+
                 if !self.playing && self.roll != Roll::Out {
                     out[done..].fill([0.0; 2]);
                     break;
                 }
             }
+
             if self.playing && self.count_in > 0 {
                 let part = (self.count_in as usize).min(frames - done);
                 let chunk = &mut out[done..done + part];
@@ -648,12 +677,15 @@ impl Rt {
                 continue;
             }
             let round = self.round_at(self.pos);
+
             if self.roll == Roll::No && !self.flowing && self.scratch.ready_for(&self.project, self.pos, round, self.chains.as_deref()) > frames {
                 self.roll = Roll::Due;
             }
+
             if self.roll == Roll::Due && self.fade == 0 {
                 self.send_a_roll(self.pos, round);
             }
+
             if self.roll == Roll::Out {
                 out[done..].fill([0.0; 2]);
                 break;
@@ -668,12 +700,14 @@ impl Rt {
                 Some((from, to)) => (to, from),
                 None => (Frames::MAX, 0),
             };
+
             if self.pos < stop_at {
                 part = part.min((stop_at - self.pos) as usize);
             }
             let chunk = &mut out[done..done + part];
             self.peaks = [[0.0; METER_POINTS]; METERS];
             mix_tracks_metered(&self.project, self.pos, chunk, self.audition, Some(&mut self.peaks), &mut self.scratch, self.chains.as_deref_mut());
+
             if let Some(racks) = self.chains.as_deref_mut() {
                 racks.process_master(chunk);
             }
@@ -681,18 +715,22 @@ impl Rt {
             scale(chunk, self.master, target);
             self.master = target;
             let mut top = 0.0f32;
+
             for frame in chunk.iter() {
                 top = top.max(frame[0].abs()).max(frame[1].abs());
             }
+
             for (index, peaks) in self.peaks.iter().enumerate() {
                 for point in MeterPoint::ALL {
                     self.shared.note_track(index, point, peaks[point.index()]);
                 }
             }
             self.shared.master_level.fetch_max(top.to_bits(), Ordering::Relaxed);
+
             if self.metronome && self.audition.is_none() {
                 add_clicks(chunk, self.pos as f64, beat, rate);
             }
+
             if !rising || self.fade < self.fade_len {
                 for frame in chunk.iter_mut() {
                     self.fade = if rising {
@@ -708,12 +746,14 @@ impl Rt {
             self.pos += part as Frames;
             done += part;
             self.flowing = rising;
+
             if rising && stop_at > 0 && self.pos == stop_at {
                 self.pos = go_round_to;
             }
         }
         self.block = block;
         self.mix_spent = mixing.elapsed();
+
         if !self.playing || self.count_in > 0 {
             self.look_ahead();
         }
@@ -731,6 +771,7 @@ impl Rt {
         if self.endless {
             return None;
         }
+
         if let Some((from, to)) = self.loop_range {
             if at >= from && at < to {
                 return Some((from, to));
@@ -745,6 +786,7 @@ impl Rt {
 
     fn show_waiting_windows(&mut self) {
         let Some(racks) = self.chains.as_deref_mut() else { return };
+
         for window in self.windows_to_show.drain(..) {
             racks.show_on_time(&window);
         }
@@ -795,16 +837,20 @@ impl Rt {
             true => self.pos,
             false => self.loop_range.map(|(from, _)| from).unwrap_or(self.pos),
         };
+
         if self.looked_at != Some(at) {
             self.looked_at = Some(at);
             self.still = (STILL_FOR * self.project.rate as f32) as Frames;
+
             return;
         }
         self.still = self.still.saturating_sub(self.step as Frames);
+
         if self.still > 0 {
             return;
         }
         let round = self.round_at(at);
+
         if self.scratch.ready_for(&self.project, at, round, self.chains.as_deref()) == 0 {
             return;
         }
@@ -813,6 +859,7 @@ impl Rt {
 
     fn note_monitor_lag(&mut self) {
         let mut most = 0;
+
         if let Some(racks) = self.chains.as_deref() {
             for id in self.ear.on.iter().flatten() {
                 most = most.max(crate::render::monitor_latency(&self.project, *id, racks));
@@ -824,15 +871,19 @@ impl Rt {
     fn hear_input(&mut self, frames: usize) {
         self.note_monitor_lag();
         let ear = &mut self.ear;
+
         if ear.feed.is_none() {
             return;
         }
         let step = ear.rate as f64 / self.project.rate.max(1) as f64;
+
         if ear.on.iter().all(Option::is_none) {
             ear.let_go(ear.waiting());
             ear.filling = true;
+
             return;
         }
+
         if !ear.ready_for(frames, step) {
             return;
         }
@@ -840,12 +891,14 @@ impl Rt {
         let pace = step * (1.0 + ear.nudge);
         let Some(feed) = ear.feed.as_mut() else { return };
         let mut ran_dry = false;
+
         for at in 0..frames {
             while ear.phase >= 1.0 {
                 ear.was = ear.next;
                 match feed.read_chunk(width) {
                     Ok(chunk) => {
                         let (front, back) = chunk.as_slices();
+
                         for (next, sample) in ear.next.iter_mut().zip(front.iter().chain(back)) {
                             *next = if sample.is_finite() { *sample } else { 0.0 };
                         }
@@ -859,6 +912,7 @@ impl Rt {
                 ear.phase -= 1.0;
             }
             let voice = &mut ear.voice[at * width..(at + 1) * width];
+
             for ((sample, was), next) in voice.iter_mut().zip(&ear.was).zip(&ear.next) {
                 *sample = was + (next - was) * ear.phase as f32;
             }
@@ -868,6 +922,7 @@ impl Rt {
             true => ear.ran_dry(),
             false => ear.keep_close(frames as f64 * pace),
         }
+
         if self.ear.out.len() < frames {
             self.ear.out.resize(frames, [0.0; 2]);
         }
@@ -881,10 +936,12 @@ impl Rt {
 
     fn monitor_chain(&mut self, frames: usize) {
         let Self { ear, chains, block, shared, .. } = self;
+
         if let Some(racks) = chains.as_deref_mut() {
             racks.process_monitor(&mut ear.out[..frames]);
         }
         let mut top = 0.0f32;
+
         for (out, heard) in block[..frames].iter_mut().zip(ear.out[..frames].iter()) {
             top = top.max(heard[0].abs()).max(heard[1].abs());
             out[0] += heard[0];
@@ -897,14 +954,17 @@ impl Rt {
         let ear = &mut self.ear;
         let width = ear.width;
         let master = if self.project.master_muted { 0.0 } else { self.project.master };
+
         for id in ear.on.iter().flatten() {
             let Some(index) = self.project.tracks.iter().position(|track| track.id == *id) else { continue };
             let track = &self.project.tracks[index];
             let sound = &mut ear.track[..frames];
+
             for (frame, heard) in sound.iter_mut().zip(ear.voice.chunks_exact(width)) {
                 *frame = track.input.heard(heard);
             }
             self.shared.note_track(index, MeterPoint::PreFx, loudest(sound));
+
             if let Some(racks) = self.chains.as_deref_mut() {
                 racks.process_takes(*id, sound);
             }
@@ -912,6 +972,7 @@ impl Rt {
             let gain = if track.muted { 0.0 } else { track.gain };
             let (left, right) = pan_gains(track.pan);
             let mut top = 0.0f32;
+
             for (out, frame) in ear.out[..frames].iter_mut().zip(ear.track[..frames].iter()) {
                 let heard = [frame[0] * gain * left, frame[1] * gain * right];
                 top = top.max(heard[0].abs()).max(heard[1].abs());
@@ -930,6 +991,7 @@ impl Rt {
         work_out_the_path(ear, project);
         let width = ear.width;
         let master = if project.master_muted { 0.0 } else { project.master };
+
         for index in 0..count {
             if ear.depth[index] == NOT_HEARD {
                 continue;
@@ -937,6 +999,7 @@ impl Rt {
             ear.mix[index][..frames].fill([0.0; 2]);
             ear.sides[index][..frames].fill([0.0; 2]);
         }
+
         for level in 0..=ear.deepest {
             for index in 0..count {
                 if ear.depth[index] != level {
@@ -945,15 +1008,19 @@ impl Rt {
                 let track = &project.tracks[index];
                 let armed = ear.on.iter().flatten().any(|id| *id == track.id);
                 let mut arriving = loudest(&ear.mix[index][..frames]);
+
                 if armed {
                     let sound = &mut ear.track[..frames];
+
                     for (frame, heard) in sound.iter_mut().zip(ear.voice.chunks_exact(width)) {
                         *frame = track.input.heard(heard);
                     }
                     arriving = arriving.max(loudest(&ear.track[..frames]));
+
                     if let Some(racks) = self.chains.as_deref_mut() {
                         racks.process_takes(track.id, &mut ear.track[..frames]);
                     }
+
                     for (dest, from) in ear.mix[index][..frames].iter_mut().zip(ear.track[..frames].iter()) {
                         dest[0] += from[0];
                         dest[1] += from[1];
@@ -966,23 +1033,28 @@ impl Rt {
                 }
                 self.shared.note_track(index, MeterPoint::PreFx, arriving);
                 self.shared.note_track(index, MeterPoint::PostFx, loudest(&ear.mix[index][..frames]));
+
                 if track.sends.iter().any(|send| send.pre_fader) {
                     ear.pre[..frames].copy_from_slice(&ear.mix[index][..frames]);
                 }
                 let gain = if track.muted { 0.0 } else { track.gain };
                 let (left, right) = pan_gains(track.pan);
                 let mut top = 0.0f32;
+
                 for frame in ear.mix[index][..frames].iter_mut() {
                     frame[0] *= gain * left;
                     frame[1] *= gain * right;
                     top = top.max(frame[0].abs()).max(frame[1].abs());
                 }
                 self.shared.note_track(index, MeterPoint::PostFader, top);
+
                 for send in &track.sends {
                     let Some(to) = project.tracks.iter().position(|t| t.id == send.to) else { continue };
+
                     if ear.depth[to] == NOT_HEARD {
                         continue;
                     }
+
                     for i in 0..frames {
                         let from = if send.pre_fader { ear.pre[i] } else { ear.mix[index][i] };
                         let dest = if send.sidechain { &mut ear.sides[to][i] } else { &mut ear.mix[to][i] };
@@ -1002,6 +1074,7 @@ impl Rt {
                     }
                     None => {
                         let Ear { mix, out, .. } = ear;
+
                         for (heard, frame) in out[..frames].iter_mut().zip(mix[index][..frames].iter()) {
                             heard[0] += frame[0] * master;
                             heard[1] += frame[1] * master;
@@ -1053,6 +1126,7 @@ impl Rt {
         self.load_peak = (self.load_peak * PEAK_KEEP).max(load);
         self.shared.load.store(self.load.to_bits(), Ordering::Relaxed);
         self.shared.load_peak.store(self.load_peak.to_bits(), Ordering::Relaxed);
+
         if load >= 1.0 {
             self.shared.overloads.fetch_add(1, Ordering::Relaxed);
         }
@@ -1069,6 +1143,7 @@ impl Rt {
 
 fn with_tracks_quiet(project: &Project, quiet: &[TrackId]) -> Project {
     let mut heard = project.clone();
+
     for track in heard.tracks.iter_mut().filter(|track| quiet.contains(&track.id)) {
         for clip in &mut track.clips {
             clip.muted = true;
@@ -1101,6 +1176,7 @@ struct Ready {
 impl Engine {
     pub fn start(output: Output) -> Self {
         clock::start();
+
         if let Output::Device(choice) = &output {
             devices::use_driver(choice.driver.as_deref());
         }
@@ -1146,6 +1222,7 @@ impl Engine {
 
     pub fn close_output(&mut self) {
         self.quit.store(true, Ordering::Relaxed);
+
         if let Some(host) = self.host.take() {
             host.thread().unpark();
             let _ = host.join();
@@ -1264,6 +1341,7 @@ impl Engine {
         let (pos, at) = loop {
             let turn = shared.heard_turn.load(Ordering::Acquire);
             let seen = (shared.heard_pos.load(Ordering::Acquire), shared.heard_at.load(Ordering::Acquire));
+
             if turn % 2 == 0 && shared.heard_turn.load(Ordering::Acquire) == turn {
                 break seen;
             }
@@ -1299,6 +1377,7 @@ impl Engine {
 
     pub fn hear(&mut self, input: &mut crate::input::Input) {
         let rate = input.rate();
+
         if let Some((feed, width)) = input.take_ear() {
             self.fed = true;
             self.send(Msg::Hear(Some((feed, rate, width))));
@@ -1313,6 +1392,7 @@ impl Engine {
     pub fn hear_on(&mut self, tracks: &[TrackId]) {
         self.heard_tracks = !tracks.is_empty();
         let mut on = [None; MOST_HEARD];
+
         for (slot, track) in on.iter_mut().zip(tracks) {
             *slot = Some(*track);
         }
@@ -1333,11 +1413,13 @@ impl Engine {
 
     pub fn collect(&mut self) {
         while self.remote.retired.pop().is_ok() {}
+
         while self.remote.done_feeds.pop().is_ok() {}
     }
 
     fn send(&mut self, mut msg: Msg) {
         self.collect();
+
         for _ in 0..50 {
             match self.remote.outbox.push(msg) {
                 Ok(()) => return,
@@ -1376,19 +1458,23 @@ fn add_clicks(out: &mut [[f32; 2]], from: f64, beat: f64, rate: u32) {
     let first = (from / beat).floor();
     let last = ((from + out.len() as f64) / beat).floor();
     let mut which = first;
+
     while which <= last {
         let began = which * beat;
         let into = began - from;
         let start = into.max(0.0) as usize;
         let stop = ((into + ringing).ceil() as isize).clamp(0, out.len() as isize) as usize;
+
         if start >= stop {
             which += 1.0;
             continue;
         }
         let accent = (which as i64).rem_euclid(BEATS_PER_BAR as i64) == 0;
         let (hertz, level) = if accent { (ACCENT_HERTZ, ACCENT_LEVEL) } else { (CLICK_HERTZ, CLICK_LEVEL) };
+
         for (i, frame) in out[start..stop].iter_mut().enumerate() {
             let since = (from + (start + i) as f64 - began) / rate;
+
             if since < 0.0 || since >= CLICK_SECONDS {
                 continue;
             }
@@ -1404,14 +1490,17 @@ fn add_clicks(out: &mut [[f32; 2]], from: f64, beat: f64, rate: u32) {
 fn host(output: Output, ready: mpsc::Sender<Ready>, quit: Arc<AtomicBool>) {
     let mut error = None;
     let mut failure = None;
+
     if let Output::Device(choice) = &output {
         match open_device(choice) {
             Ok((stream, remote, running, warning)) => {
                 let _ = ready.send(Ready { remote, rate: running.rate, running: Some(running), error: warning, failure: None });
+
                 while !quit.load(Ordering::Relaxed) {
                     thread::park_timeout(Duration::from_millis(200));
                 }
                 drop(stream);
+
                 return;
             }
             Err(e) => {
@@ -1429,6 +1518,7 @@ fn host(output: Output, ready: mpsc::Sender<Ready>, quit: Arc<AtomicBool>) {
     let _ = ready.send(Ready { remote, rate, running: None, error, failure });
     let block = rate as usize / 100;
     let mut next = Instant::now();
+
     while !quit.load(Ordering::Relaxed) {
         let began = Instant::now();
         rt.process(block);
@@ -1462,6 +1552,7 @@ fn open_device(choice: &Device) -> Result<(cpal::Stream, Remote, Running, Option
     let format = supported.sample_format();
     let mut config: cpal::StreamConfig = supported.into();
     let mut warning = None;
+
     if let Some(size) = choice.buffer.filter(|_| !devices::one_device_both_ways()) {
         config.buffer_size = cpal::BufferSize::Fixed(size);
     }
@@ -1474,6 +1565,7 @@ fn open_device(choice: &Device) -> Result<(cpal::Stream, Remote, Running, Option
         other => other,
     };
     let (stream, remote) = stream?;
+
     if choice.rate.is_some_and(|rate| rate != config.sample_rate.0) {
         warning = Some(format!("the sound output cannot run at that sample rate, so it runs at {} Hz", config.sample_rate.0));
     }
@@ -1529,13 +1621,16 @@ fn timing_log() -> Option<Producer<Tick>> {
             let _ = writeln!(file, "at_ms gap_us spent_us frames budget_us playing pos mix_us ear_us plugin_us slowest_us");
             loop {
                 let mut wrote = false;
+
                 while let Ok(t) = rx.pop() {
                     let _ = writeln!(file, "{:.3} {} {} {} {} {} {} {} {} {} {}", t.at_ms, t.gap_us, t.spent_us, t.frames, t.budget_us, t.playing as u8, t.pos, t.mix_us, t.ear_us, t.plugin_us, t.slowest_us);
                     wrote = true;
                 }
+
                 if wrote {
                     let _ = file.flush();
                 }
+
                 if rx.is_abandoned() {
                     let _ = file.flush();
                     return;
@@ -1567,10 +1662,12 @@ fn stream<T: SizedSample + FromSample<f32>>(
             last_began = Some(began);
             let mut heard = began + delay;
             let mut made = 0;
+
             for part in data.chunks_mut(MAX_BLOCK * channels) {
                 let frames = part.len() / channels;
                 made += frames;
                 let mixed = rt.process(frames);
+
                 for (frame, m) in part.chunks_mut(channels).zip(mixed) {
                     match frame {
                         [mono] => *mono = T::from_sample((m[0] + m[1]) * 0.5),
@@ -1588,6 +1685,7 @@ fn stream<T: SizedSample + FromSample<f32>>(
             let spent = began.elapsed();
             let budget = Duration::from_secs_f64(made as f64 / rate);
             rt.note_load(spent, budget);
+
             if let Some(log) = timing.as_mut() {
                 let (plugin_us, slowest_us) = rt.plugins_spent_since_last_asked();
                 let _ = log.push(Tick {
@@ -1717,6 +1815,7 @@ mod tests {
         project.apply(Command::AddClip { track, source: Arc::new(Source::from_frames("burst", frames)), start: 0 }).unwrap();
         remote.outbox.push(Msg::Project(Arc::new(project))).ok().unwrap();
         remote.outbox.push(Msg::Play).ok().unwrap();
+
         for _ in 0..4 {
             rt.process(256);
         }
@@ -1737,6 +1836,7 @@ mod tests {
         rt.note_load(Duration::from_millis(5), budget);
         assert!((f32::from_bits(rt.shared.load_peak.load(Ordering::Relaxed)) - 0.5).abs() < 1e-3);
         assert_eq!(rt.shared.overloads.load(Ordering::Relaxed), 0);
+
         for _ in 0..200 {
             rt.note_load(Duration::from_millis(3), budget);
         }
@@ -1830,6 +1930,7 @@ mod tests {
         remote.outbox.push(Msg::Seek(100)).ok().unwrap();
         remote.outbox.push(Msg::Endless(true)).ok().unwrap();
         remote.outbox.push(Msg::Play).ok().unwrap();
+
         for _ in 0..3 {
             rt.process(480);
         }
@@ -1875,6 +1976,7 @@ mod tests {
     fn an_empty_song_just_keeps_rolling() {
         let (mut rt, mut remote) = pair(RATE);
         remote.outbox.push(Msg::Play).ok().unwrap();
+
         for _ in 0..3 {
             rt.process(480);
         }
@@ -1901,11 +2003,13 @@ mod tests {
         let loud = rt.process(4_000).iter().map(|f| f[0].abs()).fold(0.0, f32::max);
         assert!(loud > 0.05, "{loud}");
         remote.outbox.push(Msg::NoteOff { track, key: 60 }).ok().unwrap();
+
         for _ in 0..12 {
             rt.process(4_000);
         }
         assert!(rt.process(480).iter().all(|f| *f == [0.0, 0.0]), "silent after the release");
         assert!(rt.live.is_empty());
+
         for key in 0..40 {
             remote.outbox.push(Msg::NoteOn { track, key, velocity: 1.0 }).ok().unwrap();
         }
@@ -1941,20 +2045,24 @@ mod tests {
         remote.outbox.push(Msg::Chains(Some(Box::new(Halves)))).ok().unwrap();
         let (mut mic, feed) = RingBuffer::new(1 << 14);
         remote.outbox.push(Msg::Hear(Some((feed, RATE, 1)))).ok().unwrap();
+
         for _ in 0..4_000 {
             mic.push(0.8).unwrap();
         }
         assert!(rt.process(256).iter().all(|f| *f == [0.0, 0.0]), "nothing is armed yet");
         remote.outbox.push(Msg::HearOn([Some(vocal), None, None, None, None, None, None, None])).ok().unwrap();
+
         for _ in 0..4_000 {
             mic.push(0.8).unwrap();
         }
         rt.process(256);
+
         for _ in 0..256 {
             mic.push(0.8).unwrap();
         }
         let heard = rt.process(256).to_vec();
         let (left, _) = pan_gains(0.0);
+
         for frame in heard {
             assert!((frame[0] - 0.8 * 0.5 * left).abs() < 1e-4, "got {frame:?}");
         }
@@ -1984,6 +2092,7 @@ mod tests {
         remote.outbox.push(Msg::Chains(Some(Box::new(QuarterMaster)))).ok().unwrap();
         remote.outbox.push(Msg::Play).ok().unwrap();
         let mut played = Vec::new();
+
         for _ in 0..8 {
             played.extend_from_slice(rt.process(128));
         }
@@ -2004,11 +2113,13 @@ mod tests {
         remote.outbox.push(Msg::Project(Arc::new(project.clone()))).ok().unwrap();
         remote.outbox.push(Msg::Play).ok().unwrap();
         let mut loud = Vec::new();
+
         for _ in 0..8 {
             loud.extend_from_slice(rt.process(128));
         }
         remote.outbox.push(Msg::Listen(0.5)).ok().unwrap();
         let mut quiet = Vec::new();
+
         for _ in 0..8 {
             quiet.extend_from_slice(rt.process(128));
         }
@@ -2113,6 +2224,7 @@ mod tests {
 
         remote.outbox.push(Msg::Stop).ok().unwrap();
         remote.outbox.push(Msg::Recording(false)).ok().unwrap();
+
         for _ in 0..4 {
             rt.process(256);
         }
@@ -2134,6 +2246,7 @@ mod tests {
 
         fn process_monitor(&mut self, audio: &mut [[f32; 2]]) {
             self.runs.fetch_add(1, Ordering::Relaxed);
+
             for frame in audio.iter_mut() {
                 frame[0] *= 0.25;
                 frame[1] *= 0.25;
@@ -2152,6 +2265,7 @@ mod tests {
         remote.outbox.push(Msg::Chains(Some(Box::new(Monitoring { runs })))).ok().unwrap();
         let (mut mic, feed) = RingBuffer::new(1 << 14);
         remote.outbox.push(Msg::Hear(Some((feed, RATE, 1)))).ok().unwrap();
+
         for _ in 0..8_000 {
             mic.push(0.8).unwrap();
         }
@@ -2166,15 +2280,18 @@ mod tests {
         let (vocal, mut mic) = armed_and_singing(&mut rt, &mut remote, runs.clone());
         assert_eq!(runs.load(Ordering::Relaxed), 0, "the monitoring chain ran with nothing armed");
         remote.outbox.push(Msg::HearOn([Some(vocal), None, None, None, None, None, None, None])).ok().unwrap();
+
         for _ in 0..8_000 {
             mic.push(0.8).unwrap();
         }
         rt.process(256);
+
         for _ in 0..256 {
             mic.push(0.8).unwrap();
         }
         let heard = rt.process(256).to_vec();
         let (left, _) = pan_gains(0.0);
+
         for frame in heard {
             assert!((frame[0] - 0.8 * 0.5 * 0.25 * left).abs() < 1e-4, "got {frame:?}");
         }
@@ -2188,6 +2305,7 @@ mod tests {
         let (_, _mic) = armed_and_singing(&mut rt, &mut remote, runs.clone());
         remote.outbox.push(Msg::Project(Arc::new(steady(2_048)))).ok().unwrap();
         remote.outbox.push(Msg::Play).ok().unwrap();
+
         for _ in 0..4 {
             rt.process(256);
         }
@@ -2202,15 +2320,18 @@ mod tests {
         let (vocal, mut mic) = armed_and_singing(&mut rt, &mut remote, runs.clone());
         remote.outbox.push(Msg::HearThroughChain(false)).ok().unwrap();
         remote.outbox.push(Msg::HearOn([Some(vocal), None, None, None, None, None, None, None])).ok().unwrap();
+
         for _ in 0..8_000 {
             mic.push(0.8).unwrap();
         }
         rt.process(256);
+
         for _ in 0..256 {
             mic.push(0.8).unwrap();
         }
         let heard = rt.process(256).to_vec();
         let (left, _) = pan_gains(0.0);
+
         for frame in heard {
             assert!((frame[0] - 0.8 * 0.5 * 0.25 * left).abs() < 1e-4, "got {frame:?}");
         }
@@ -2251,6 +2372,7 @@ mod tests {
         rt.process(256);
         speak(&mut mic);
         let (left, right) = pan_gains(0.0);
+
         for frame in rt.process(256) {
             assert!((frame[0] - 0.6 * left).abs() < 1e-4 && (frame[1] - 0.6 * right).abs() < 1e-4, "the vocal hears input 3 on both sides, got {frame:?}");
         }
@@ -2258,6 +2380,7 @@ mod tests {
         project.apply(Command::SetTrackMuted { track: vocal, muted: true }).unwrap();
         remote.outbox.push(Msg::Project(Arc::new(project))).ok().unwrap();
         speak(&mut mic);
+
         for frame in rt.process(256) {
             assert!((frame[0] - 0.2 * left).abs() < 1e-4 && (frame[1] + 0.4 * right).abs() < 1e-4, "the keys hear inputs 1+2 as a pair, got {frame:?}");
         }
@@ -2273,6 +2396,7 @@ mod tests {
             if let Ok(mut ran) = self.ran.lock() {
                 ran.push(track);
             }
+
             for frame in audio.iter_mut() {
                 frame[0] *= 3.0;
                 frame[1] *= 3.0;
@@ -2320,6 +2444,7 @@ mod tests {
         let heard = rt.process(256).to_vec();
         let (left, right) = pan_gains(0.0);
         let want = 0.8 * 0.5 * 3.0 * 0.5;
+
         for frame in heard {
             assert!((frame[0] - want * left).abs() < 1e-4 && (frame[1] - want * right).abs() < 1e-4, "got {frame:?}, wanted {want}");
         }
@@ -2346,6 +2471,7 @@ mod tests {
         speak(&mut mic, &[0.8]);
         let (left, _) = pan_gains(0.0);
         let dry = 0.8 * 0.5;
+
         for frame in rt.process(256) {
             assert!((frame[0] - (dry + dry * 0.5) * left).abs() < 1e-4, "the send is not fed, got {frame:?}");
         }
@@ -2353,6 +2479,7 @@ mod tests {
         project.apply(Command::SetTrackMuted { track: bus, muted: true }).unwrap();
         remote.outbox.push(Msg::Project(Arc::new(project))).ok().unwrap();
         speak(&mut mic, &[0.8]);
+
         for frame in rt.process(256) {
             assert!((frame[0] - dry * 0.5 * left).abs() < 1e-4, "a pre-fader send is heard past the mute, got {frame:?}");
         }
@@ -2365,6 +2492,7 @@ mod tests {
         let Ok(Outcome::Track(bus)) = project.apply(Command::AddTrack { name: "Vox Chain".into() }) else { panic!() };
         let Ok(Outcome::Track(one)) = project.apply(Command::AddTrack { name: "Vox 1".into() }) else { panic!() };
         let Ok(Outcome::Track(two)) = project.apply(Command::AddTrack { name: "Vox 2".into() }) else { panic!() };
+
         for track in [one, two] {
             project.apply(Command::SetTrackParent { track, parent: Some(bus) }).unwrap();
         }
@@ -2383,6 +2511,7 @@ mod tests {
         speak(&mut mic, &[0.2, 0.4]);
         let (left, _) = pan_gains(0.0);
         let want = (0.2 + 0.4) * 0.5 * 3.0;
+
         for frame in rt.process(256) {
             assert!((frame[0] - want * left).abs() < 1e-4, "got {frame:?}, wanted {want}");
         }
@@ -2410,6 +2539,7 @@ mod tests {
         speak(&mut mic, &[0.8]);
         let (left, _) = pan_gains(0.0);
         let want = 0.8 * 0.5;
+
         for frame in rt.process(256) {
             assert!((frame[0] - want * left).abs() < 1e-4, "got {frame:?}, wanted {want}");
         }
@@ -2425,6 +2555,7 @@ mod tests {
         let (mut mic, feed) = RingBuffer::new(1 << 14);
         remote.outbox.push(Msg::Hear(Some((feed, RATE, 1)))).ok().unwrap();
         remote.outbox.push(Msg::HearOn([Some(vocal), None, None, None, None, None, None, None])).ok().unwrap();
+
         for _ in 0..10_000 {
             mic.push(0.5).unwrap();
         }
@@ -2446,6 +2577,7 @@ mod tests {
         remote.keys.lock().unwrap().push(KeyEvent { key: 60, velocity: 1.0 }).unwrap();
         assert!(rt.process(2_000).iter().any(|f| f[0].abs() > 0.01));
         remote.keys.lock().unwrap().push(KeyEvent { key: 60, velocity: 0.0 }).unwrap();
+
         for _ in 0..10 {
             rt.process(4_000);
         }
@@ -2464,6 +2596,7 @@ mod tests {
         remote.outbox.push(Msg::Play).ok().unwrap();
         let beat = beat_frames(120.0, RATE) as usize;
         let mut heard = Vec::new();
+
         while heard.len() < beat * 5 {
             heard.extend_from_slice(rt.process(1_000));
         }
@@ -2486,6 +2619,7 @@ mod tests {
         assert_eq!(remote.shared.heard_pos.load(Ordering::Relaxed) as i64, 5_000 - (bar as i64 - 1_000));
         assert_eq!(remote.shared.pos.load(Ordering::Relaxed), 5_000);
         let mut left = bar - 1_000 + 2_000;
+
         while left > 0 {
             let part = left.min(1_000);
             rt.process(part as usize);
@@ -2569,17 +2703,21 @@ mod tests {
     impl Chains for Heavy {
         fn process_with(&mut self, track: TrackId, audio: &mut [[f32; 2]], _: &[[f32; 2]]) {
             self.counted.fetch_add(audio.len() as u64, Ordering::Relaxed);
+
             if self.slow {
                 thread::sleep(Duration::from_millis(1));
             }
             let by = self.latency(track);
+
             if by == 0 {
                 return;
             }
+
             if !self.held.iter().any(|(id, _, _)| *id == track) {
                 self.held.push((track, vec![[0.0; 2]; by], 0));
             }
             let (_, line, at) = self.held.iter_mut().find(|(id, _, _)| *id == track).expect("the line is there");
+
             for frame in audio.iter_mut() {
                 std::mem::swap(&mut line[*at], frame);
                 *at = (*at + 1) % line.len();
@@ -2599,6 +2737,7 @@ mod tests {
         let Ok(Outcome::Track(verb)) = p.apply(Command::AddTrack { name: "Verb".into() }) else { panic!("no track") };
         p.apply(Command::AddFx { track: verb, fx: some_fx("verb") }).unwrap();
         lags.push((verb, 4_096));
+
         for which in 0..3 {
             let Ok(Outcome::Track(bus)) = p.apply(Command::AddTrack { name: format!("Bus {which}") }) else { panic!("no track") };
             let Ok(Outcome::Track(vox)) = p.apply(Command::AddTrack { name: format!("Vox {which}") }) else { panic!("no track") };
@@ -2614,6 +2753,7 @@ mod tests {
     fn rolling(rt: &mut Rt, remote: &Remote, frames: usize, want: Frames) {
         for _ in 0..2_000 {
             rt.process(frames);
+
             if remote.shared.pos.load(Ordering::Relaxed) > want {
                 return;
             }
@@ -2633,8 +2773,10 @@ mod tests {
         remote.outbox.push(Msg::Endless(true)).ok().unwrap();
         remote.outbox.push(Msg::Play).ok().unwrap();
         rolling(&mut rt, &remote, 512, 4 * 512);
+
         for change in 1..=6 {
             extra.store(change * 512, Ordering::Relaxed);
+
             for _ in 0..40 {
                 let was = remote.shared.pos.load(Ordering::Relaxed);
                 rt.process(512);
@@ -2659,10 +2801,12 @@ mod tests {
         let a_block = counted.load(Ordering::Relaxed) - settled;
         remote.outbox.push(Msg::Seek(100_000)).ok().unwrap();
         let mut most = 0;
+
         for _ in 0..2_000 {
             let before = counted.load(Ordering::Relaxed);
             rt.process(512);
             most = most.max(counted.load(Ordering::Relaxed) - before);
+
             if remote.shared.pos.load(Ordering::Relaxed) > 100_000 + 512 {
                 break;
             }
@@ -2731,9 +2875,11 @@ mod tests {
 
     fn rolled_ahead(rt: &mut Rt, frames: usize) {
         let mut went_out = false;
+
         for _ in 0..4_000 {
             rt.process(frames);
             went_out |= rt.roll == Roll::Out;
+
             if went_out && rt.roll == Roll::No {
                 return;
             }
@@ -2747,6 +2893,7 @@ mod tests {
         let mut scratch = crate::render::Mixdown::default();
         let mut all = vec![[0.0; 2]; blocks * 512];
         scratch.get_ready(p, at, round, None, 512, Some(&mut racks), None);
+
         for block in 0..blocks {
             let from = block * 512;
             mix_tracks_metered(p, at + from as Frames, &mut all[from..from + 512], None, None, &mut scratch, Some(&mut racks));
@@ -2782,8 +2929,10 @@ mod tests {
         remote.outbox.push(Msg::Play).ok().unwrap();
         rolling(&mut rt, &remote, 512, 4 * 512);
         remote.outbox.push(Msg::Seek(150_000)).ok().unwrap();
+
         for _ in 0..4_000 {
             rt.process(512);
+
             if remote.shared.pos.load(Ordering::Relaxed) >= 150_512 {
                 break;
             }
@@ -2809,6 +2958,7 @@ mod tests {
         assert_eq!(rt.process(512).to_vec(), want[512..], "the first pass of the loop is not what an untouched render gives");
         let mut wrapped = false;
         let mut most = 0;
+
         for _ in 0..200 {
             let was = remote.shared.pos.load(Ordering::Relaxed);
             let settled = counted.load(Ordering::Relaxed);
@@ -2818,6 +2968,7 @@ mod tests {
             assert_ne!(now, was, "the transport stopped at {was}");
             assert_eq!(rt.roll, Roll::No, "a loop wrap asked for a pre-roll at {was}");
             assert!(heard.iter().any(|frame| frame[0].abs() > 1.0), "the loop went quiet at {was}");
+
             if now < was {
                 wrapped = true;
                 break;
@@ -2845,6 +2996,7 @@ mod tests {
         let jumping = watched(|| {
             for _ in 0..4_000 {
                 rt.process(512);
+
                 if rt.roll == Roll::No && remote.shared.pos.load(Ordering::Relaxed) > 150_512 {
                     return;
                 }
@@ -2858,6 +3010,7 @@ mod tests {
         let (mut mic, feed) = RingBuffer::new(1 << 16);
         remote.outbox.push(Msg::Hear(Some((feed, RATE, 1)))).ok().unwrap();
         rt.process(512);
+
         while mic.push(0.25).is_ok() {}
         remote.outbox.push(Msg::HearOn([Some(track), None, None, None, None, None, None, None])).ok().unwrap();
         mic
@@ -2893,9 +3046,11 @@ mod tests {
         remote.outbox.push(Msg::Chains(Some(Box::new(Heavy::with(&lags, counted.clone()).slowly())))).ok().unwrap();
         remote.outbox.push(Msg::Seek(50_000)).ok().unwrap();
         let mut went_out = false;
+
         for _ in 0..4_000 {
             rt.process(512);
             went_out |= rt.roll == Roll::Out;
+
             if went_out {
                 break;
             }
@@ -2904,9 +3059,11 @@ mod tests {
         assert!(went_out, "the pre-roll never went out");
         remote.outbox.push(Msg::Chains(None)).ok().unwrap();
         let mut back = None;
+
         for _ in 0..4_000 {
             rt.process(512);
             back = remote.handed_back.pop().ok();
+
             if back.is_some() {
                 break;
             }
@@ -2987,6 +3144,7 @@ mod monitor_delay_tests {
         remote.outbox.push(Msg::Hear(Some((feed, RATE, 1)))).ok().unwrap();
         remote.outbox.push(Msg::HearOn([Some(vocal), None, None, None, None, None, None, None])).ok().unwrap();
         rt.process(16);
+
         for _ in 0..40 {
             for _ in 0..256 {
                 let _ = mic.push(1.0);
@@ -3024,6 +3182,7 @@ mod monitor_delay_tests {
         let mut last_heard: Option<u64> = None;
         let mut was_heard = false;
         let mut heard = Heard { delays: Vec::new(), skips: 0, repeats: 0 };
+
         while next_out < seconds {
             if next_in <= next_out {
                 sing(&mut mic, wire.packet, &mut sung);
@@ -3034,19 +3193,23 @@ mod monitor_delay_tests {
             owed += wire.block;
             let now = next_out;
             next_out += wire.block as f64 / RATE as f64;
+
             if wire.late_every > 0 && calls.is_multiple_of(wire.late_every) {
                 continue;
             }
             let frames = std::mem::take(&mut owed);
             let out = rt.process(frames).to_vec();
             let played_from = now - (frames - wire.block) as f64 / RATE as f64;
+
             for (at, frame) in out.iter().enumerate() {
                 let index = frame[0].round() as u64;
                 let clean = std::mem::replace(&mut was_heard, index > 0);
+
                 if index == 0 || !clean {
                     continue;
                 }
                 let index = index - 1;
+
                 if at == 0 || heard.delays.last().is_none_or(|(when, _)| *when < played_from) {
                     let captured = index as f64 / input_rate;
                     let plays = played_from + at as f64 / RATE as f64;

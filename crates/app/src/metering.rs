@@ -99,6 +99,7 @@ impl Meter {
     pub fn take(&mut self, peak: f32, seconds: f32, settings: &MeterSettings) {
         let seconds = seconds.max(0.0);
         self.shown = peak.max(self.shown * settings.fall_over(seconds));
+
         if peak >= self.hold {
             self.hold = peak;
             self.hold_left = settings.hold_seconds;
@@ -177,6 +178,7 @@ impl App {
     pub(crate) fn sample_meters(&mut self, seconds: f32, tracks: [TrackPeaks; loupe_engine::METERS], master: f32, input_peaks: Vec<f32>) {
         let settings = self.meter_settings;
         let hearing = self.engine.is_hearing();
+
         for (index, (meter, peaks)) in self.track_meters.iter_mut().zip(tracks).enumerate() {
             let peak = match self.project.tracks.get(index) {
                 Some(track) => track_reading(track, peaks, self.armed.contains(&track.id), hearing, &input_peaks),
@@ -198,6 +200,7 @@ impl App {
 
     pub(crate) fn start_meters_afresh(&mut self) {
         self.master_meter.reset_max();
+
         for meter in self.track_meters.iter_mut() {
             meter.reset_max();
         }
@@ -224,6 +227,7 @@ impl App {
     pub(crate) fn keep_meter_settings(&mut self) {
         self.meter_settings = self.meter_settings.clamped();
         let failed = self.meter_settings.entries().iter().find_map(|(key, value)| crate::settings::save(key, value).err());
+
         if let Some(why) = failed {
             self.problem = Some(format!("Could not save the meter settings: {why}"));
         }
@@ -306,6 +310,7 @@ mod tests {
     fn the_max_number_holds_until_it_is_clicked_and_play_clears_them_all() {
         let (mut app, [vox, _]) = two_tracks();
         app.sample_meters(0.016, peaks_of([0.1, 0.2, 0.8]), 0.9, Vec::new());
+
         for _ in 0..300 {
             app.sample_meters(0.016, peaks_of([0.0, 0.0, 0.05]), 0.05, Vec::new());
         }
@@ -387,14 +392,17 @@ mod tests {
     fn the_fall_in_decibels_does_not_depend_on_how_long_a_tick_is() {
         let settings = MeterSettings { decay_db_per_second: 50.0, hold_seconds: 0.0, refresh_hz: 60.0 };
         let mut fallen = Vec::new();
+
         for steps in [1usize, 7, 10, 60, 250] {
             let mut meter = Meter::default();
             meter.take(1.0, 0.0, &settings);
+
             for _ in 0..steps {
                 meter.take(0.0, 0.5 / steps as f32, &settings);
             }
             fallen.push(db(meter.shown));
         }
+
         for drop in &fallen {
             assert!((drop + 25.0).abs() < 0.01, "half a second at 50 dB/s fell to {drop} dB, all: {fallen:?}");
         }
@@ -405,6 +413,7 @@ mod tests {
         let settings = MeterSettings { decay_db_per_second: 40.0, hold_seconds: 1.0, refresh_hz: 60.0 };
         let mut meter = Meter::default();
         meter.take(0.5, 0.0, &settings);
+
         for _ in 0..9 {
             meter.take(0.0, 0.1, &settings);
         }
@@ -421,6 +430,7 @@ mod tests {
         let settings = MeterSettings::default();
         let mut meter = Meter::default();
         meter.take(0.7, 0.0, &settings);
+
         for _ in 0..600 {
             meter.take(0.01, 0.016, &settings);
         }

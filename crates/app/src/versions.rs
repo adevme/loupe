@@ -53,6 +53,7 @@ fn latest_release() -> Result<Option<Update>, String> {
     let Some(version) = field("tag_name").map(|tag| tag.trim_start_matches('v').to_string()) else {
         return Err("the release has no version".to_string());
     };
+
     if !newer_than_this(&version) {
         return Ok(None);
     }
@@ -66,6 +67,7 @@ fn json_text(body: &str, key: &str) -> Option<String> {
     let quote = after.find('"')?;
     let mut out = String::new();
     let mut chars = after[quote + 1..].chars();
+
     while let Some(c) = chars.next() {
         match c {
             '"' => return Some(out),
@@ -91,6 +93,7 @@ fn assets(body: &str) -> Vec<Setup> {
     };
     let mut found = Vec::new();
     let mut rest = list;
+
     while let Some(at) = rest.find("\"browser_download_url\"") {
         let piece = &rest[..at + 1];
         let name = piece.rfind("\"name\"").and_then(|n| json_text(&piece[n..], "name"));
@@ -99,6 +102,7 @@ fn assets(body: &str) -> Vec<Setup> {
             .and_then(|n| json_text(&piece[n..], "digest"))
             .and_then(|digest| digest.strip_prefix("sha256:").map(str::to_lowercase));
         let url = json_text(&rest[at..], "browser_download_url");
+
         if let (Some(name), Some(url)) = (name, url) {
             found.push(Setup { name, url, sha256 });
         }
@@ -113,6 +117,7 @@ fn safe_name(given: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
     let kept = kept.trim_start_matches('.');
+
     if kept.is_empty() {
         "loupe-setup.exe".to_string()
     } else {
@@ -134,6 +139,7 @@ fn fetch_setup(setup: &Setup) -> Result<PathBuf, String> {
     let mut chunk = vec![0u8; 1 << 16];
     loop {
         let read = reader.read(&mut chunk).map_err(|why| why.to_string())?;
+
         if read == 0 {
             break;
         }
@@ -142,6 +148,7 @@ fn fetch_setup(setup: &Setup) -> Result<PathBuf, String> {
     }
     drop(out);
     let got: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+
     if got != expected {
         let _ = std::fs::remove_file(&file);
         return Err("the download did not match GitHub's checksum, so it was deleted and not run".to_string());
@@ -163,15 +170,18 @@ impl App {
         if !matches!(self.update_state, UpdateState::Found(_)) {
             return Task::none();
         }
+
         if self.dirty && !self.project.tracks.is_empty() {
             match self.path.clone() {
                 Some(song) => self.write_to(song),
                 None => {
                     let asked = self.save_as();
                     self.entry_problem = Some("Save your song first, then press Update again.".to_string());
+
                     return asked;
                 }
             }
+
             if self.dirty {
                 return Task::none();
             }
@@ -193,6 +203,7 @@ impl App {
     pub(crate) fn run_setup(&mut self, setup: PathBuf) -> Task<Message> {
         let mut setup_run = std::process::Command::new(&setup);
         setup_run.arg("/SILENT").arg("/RELAUNCH=1");
+
         if let Some(song) = &self.path {
             setup_run.arg(format!("/SONG={}", song.display()));
         }
@@ -216,6 +227,7 @@ impl App {
             UpdateState::Failed(why) => text(why.as_str()).size(12).color(palette.danger).into(),
             UpdateState::Found(update) => {
                 let mut found = column![text(format!("Loupe {} is available.", update.version)).size(13).font(palette.medium)].spacing(6);
+
                 if !update.notes.trim().is_empty() {
                     let notes: String = update.notes.chars().take(600).collect();
                     found = found.push(text(notes).size(12).color(palette.text_dim));

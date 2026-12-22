@@ -40,11 +40,14 @@ pub fn newest(home: &Path) -> Option<PathBuf> {
 pub fn clear_the_rest(home: &Path, keep: &Path) -> Vec<PathBuf> {
     let keeping = keep.parent();
     let mut gone = Vec::new();
+
     for entry in std::fs::read_dir(home.join(VERSIONS_FOLDER)).into_iter().flatten().filter_map(|entry| entry.ok()) {
         let folder = entry.path();
+
         if !folder.is_dir() || Some(folder.as_path()) == keeping {
             continue;
         }
+
         if std::fs::remove_dir_all(&folder).is_ok() {
             gone.push(folder);
         }
@@ -70,6 +73,7 @@ mod tests {
     fn home(name: &str, versions: &[&str]) -> PathBuf {
         let home = std::env::temp_dir().join(format!("loupe-launcher-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
+
         for version in versions {
             let folder = home.join(VERSIONS_FOLDER).join(version);
             std::fs::create_dir_all(&folder).unwrap();

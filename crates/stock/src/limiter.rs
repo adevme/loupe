@@ -19,6 +19,7 @@ const KAISER_BETA: f32 = 6.0;
 fn bessel_i0(x: f32) -> f32 {
     let mut sum = 1.0f32;
     let mut term = 1.0f32;
+
     for k in 1..25 {
         term *= (x / (2.0 * k as f32)).powi(2);
         sum += term;
@@ -28,8 +29,10 @@ fn bessel_i0(x: f32) -> f32 {
 
 pub(crate) fn interpolation_taps() -> [[f32; TAPS]; PHASES - 1] {
     let mut taps = [[0.0; TAPS]; PHASES - 1];
+
     for (phase, row) in taps.iter_mut().enumerate() {
         let offset = (phase + 1) as f32 / PHASES as f32;
+
         for (j, tap) in row.iter_mut().enumerate() {
             let distance = j as f32 - (HALF_TAPS as f32 - 1.0) - offset;
             let sinc = if distance.abs() < 1e-6 { 1.0 } else { (std::f32::consts::PI * distance).sin() / (std::f32::consts::PI * distance) };
@@ -38,6 +41,7 @@ pub(crate) fn interpolation_taps() -> [[f32; TAPS]; PHASES - 1] {
             *tap = sinc * window;
         }
         let sum: f32 = row.iter().sum();
+
         for tap in row.iter_mut() {
             *tap /= sum;
         }
@@ -47,6 +51,7 @@ pub(crate) fn interpolation_taps() -> [[f32; TAPS]; PHASES - 1] {
 
 pub fn true_peak(recent: impl Fn(usize) -> f32, taps: &[[f32; TAPS]; PHASES - 1]) -> f32 {
     let mut loudest = recent(HALF_TAPS - 1).abs();
+
     for row in taps {
         let value: f32 = row.iter().enumerate().map(|(j, tap)| tap * recent(j)).sum();
         loudest = loudest.max(value.abs());
@@ -117,11 +122,13 @@ impl Limiter {
     fn lowest_lately(&mut self, needed: f32) -> f32 {
         let window = self.ahead + 1;
         let capacity = self.lows.len();
+
         while self.lows_len > 0 && self.lows[(self.lows_front + self.lows_len - 1) % capacity].1 >= needed {
             self.lows_len -= 1;
         }
         self.lows[(self.lows_front + self.lows_len) % capacity] = (self.clock, needed);
         self.lows_len += 1;
+
         while self.lows[self.lows_front].0 + window <= self.clock {
             self.lows_front = (self.lows_front + 1) % capacity;
             self.lows_len -= 1;
@@ -132,6 +139,7 @@ impl Limiter {
     fn loudest_now(&self) -> f32 {
         let newest = self.clock % TAPS;
         let at = |side: usize| move |j: usize| self.heard[(newest + 1 + j) % TAPS][side];
+
         if self.catch_between {
             true_peak(at(0), &self.taps).max(true_peak(at(1), &self.taps))
         } else {
@@ -204,6 +212,7 @@ impl Effect for Limiter {
         }
         let ceiling = self.ceiling;
         let delay = self.late.len();
+
         for frame in audio.iter_mut() {
             let input = self.input.next();
             let raised = [frame[0] * input, frame[1] * input];
@@ -223,9 +232,11 @@ impl Effect for Limiter {
             self.gatherer.hear(&self.history, heard_level, frame[0].abs().max(frame[1].abs()), gain);
             self.clock += 1;
         }
+
         if self.clock > usize::MAX / 2 {
             let cycle = self.ahead * delay * TAPS;
             let shift = self.clock - self.clock % cycle;
+
             for low in &mut self.lows {
                 low.0 = low.0.saturating_sub(shift);
             }
@@ -243,6 +254,7 @@ mod tests {
     fn reconstructed_peak(audio: &[Frame]) -> f32 {
         let taps = interpolation_taps();
         let mut loudest = 0.0f32;
+
         for start in 0..audio.len().saturating_sub(TAPS) {
             for side in 0..2 {
                 loudest = loudest.max(true_peak(|j| audio[start + j][side], &taps));

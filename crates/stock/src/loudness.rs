@@ -190,6 +190,7 @@ impl Meter {
         self.shorts = [0; BINS];
         self.short_power = [0.0; BINS];
         self.loudest = 0.0;
+
         for slot in [&self.readings.integrated, &self.readings.peak] {
             slot.store(SILENT.to_bits(), Ordering::Relaxed);
         }
@@ -198,19 +199,23 @@ impl Meter {
 
     fn integrated(&self) -> f64 {
         let (mut count, mut power) = (0u64, 0.0);
+
         for bin in 0..BINS {
             count += self.blocks[bin] as u64;
             power += self.block_power[bin];
         }
+
         if count == 0 {
             return f64::NEG_INFINITY;
         }
         let threshold = lufs(power / count as f64) + RELATIVE_GATE;
         let (mut kept, mut kept_power) = (0u64, 0.0);
+
         for bin in bin_of(threshold).unwrap_or(0)..BINS {
             kept += self.blocks[bin] as u64;
             kept_power += self.block_power[bin];
         }
+
         if kept == 0 {
             f64::NEG_INFINITY
         } else {
@@ -220,23 +225,28 @@ impl Meter {
 
     fn range(&self) -> f64 {
         let (mut count, mut power) = (0u64, 0.0);
+
         for bin in 0..BINS {
             count += self.shorts[bin] as u64;
             power += self.short_power[bin];
         }
+
         if count == 0 {
             return 0.0;
         }
         let first = bin_of(lufs(power / count as f64) + RANGE_GATE).unwrap_or(0);
         let kept: u64 = self.shorts[first..].iter().map(|n| *n as u64).sum();
+
         if kept == 0 {
             return 0.0;
         }
         let at = |share: f64| {
             let wanted = (share * kept as f64).ceil().max(1.0) as u64;
             let mut seen = 0u64;
+
             for bin in first..BINS {
                 seen += self.shorts[bin] as u64;
+
                 if seen >= wanted {
                     return lufs_of_bin(bin);
                 }
@@ -254,12 +264,14 @@ impl Meter {
         let mean = |count: usize| self.steps[SHORT_STEPS - count..].iter().sum::<f64>() / (count * self.step_len) as f64;
         let momentary = if self.steps_seen >= MOMENTARY_STEPS { lufs(mean(MOMENTARY_STEPS)) } else { f64::NEG_INFINITY };
         let short = if self.steps_seen >= SHORT_STEPS { lufs(mean(SHORT_STEPS)) } else { f64::NEG_INFINITY };
+
         if momentary > ABSOLUTE_GATE {
             if let Some(bin) = bin_of(momentary) {
                 self.blocks[bin] += 1;
                 self.block_power[bin] += power_of(momentary);
             }
         }
+
         if short > ABSOLUTE_GATE {
             if let Some(bin) = bin_of(short) {
                 self.shorts[bin] += 1;
@@ -331,13 +343,16 @@ impl Effect for Meter {
     fn process(&mut self, audio: &mut [Frame]) {
         if self.values.take_change() {
             let pressed = self.values.get(RESET);
+
             if pressed != self.last_reset {
                 self.last_reset = pressed;
                 self.clear();
             }
         }
+
         for frame in audio.iter() {
             let slot = self.clock % TAPS;
+
             for channel in 0..2 {
                 let weighted = self.low_cut.run(channel, self.shelf.run(channel, frame[channel] as f64));
                 self.step_sum += weighted * weighted;
@@ -348,11 +363,13 @@ impl Effect for Meter {
             }
             self.clock = self.clock.wrapping_add(1);
             self.in_step += 1;
+
             if self.in_step == self.step_len {
                 self.in_step = 0;
                 self.finish_step();
             }
         }
+
         for stage in [&mut self.shelf, &mut self.low_cut] {
             for side in stage.state.iter_mut() {
                 for value in side.iter_mut() {
@@ -379,8 +396,10 @@ mod tests {
     fn measured(parts: &[(f32, f32)]) -> Meter {
         let mut meter = Meter::new();
         meter.prepare(RATE);
+
         for (dbfs, seconds) in parts {
             let mut audio = tone(*dbfs, *seconds);
+
             for block in audio.chunks_mut(512) {
                 meter.process(block);
             }
@@ -392,6 +411,7 @@ mod tests {
     fn a_1k_tone_at_minus_23_reads_minus_23_lufs() {
         let meter = measured(&[(-23.0, 5.0)]);
         let readings = meter.readings();
+
         for (name, value) in [("momentary", readings.momentary()), ("short", readings.short_term()), ("integrated", readings.integrated())] {
             assert!((value + 23.0).abs() < 0.1, "{name} read {value}");
         }

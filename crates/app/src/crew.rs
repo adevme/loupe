@@ -33,6 +33,7 @@ impl Crew {
             sleeping: Mutex::new(()),
             wake: Condvar::new(),
         });
+
         for which in 0..hands {
             let theirs = shared.clone();
             let _ = std::thread::Builder::new().name(format!("loupe-crew-{which}")).spawn(move || work(theirs));
@@ -42,6 +43,7 @@ impl Crew {
 
     pub fn run_all<'a>(&self, jobs: Vec<Box<dyn FnMut() + Send + 'a>>) {
         let count = jobs.len();
+
         if count == 0 {
             return;
         }
@@ -49,6 +51,7 @@ impl Crew {
         self.shared.done.store(0, Ordering::Release);
         {
             let mut queue = lock(&self.shared.queue);
+
             for job in boxes.iter_mut() {
                 let run: *mut (dyn FnMut() + Send + 'a) = &mut **job;
                 let run: *mut (dyn FnMut() + Send) = unsafe { std::mem::transmute(run) };
@@ -61,6 +64,7 @@ impl Crew {
             let Some(job) = next else { break };
             run_counted(job, &self.shared);
         }
+
         while self.shared.done.load(Ordering::Acquire) < count {
             std::hint::spin_loop();
         }
@@ -92,16 +96,19 @@ fn work(shared: Arc<Shared>) {
             return;
         }
         let next = lock(&shared.queue).pop();
+
         if let Some(job) = next {
             run_counted(job, &shared);
             keen_since = Instant::now();
             continue;
         }
+
         if keen_since.elapsed() < STAYS_KEEN_FOR {
             std::hint::spin_loop();
             continue;
         }
         let guard = lock(&shared.sleeping);
+
         if lock(&shared.queue).is_empty() && !shared.quit.load(Ordering::Acquire) {
             let _ = shared.wake.wait_timeout(guard, Duration::from_millis(2));
         }
@@ -133,6 +140,7 @@ mod tests {
     fn every_job_runs_once_and_the_call_waits_for_all_of_them() {
         let crew = Crew::of(3);
         let mut counts = vec![0u32; 20];
+
         for _ in 0..50 {
             let jobs: Vec<Box<dyn FnMut() + Send + '_>> = counts
                 .iter_mut()

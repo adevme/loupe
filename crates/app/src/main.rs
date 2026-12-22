@@ -96,6 +96,7 @@ const SETTINGS_PAGE_HEIGHT: f32 = 330.0;
 fn main() -> iced::Result {
     let typed: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let asked = cli::asked_for(&typed);
+
     if asked != cli::Asked::Gui {
         std::process::exit(cli::run(asked));
     }
@@ -125,6 +126,7 @@ fn main() -> iced::Result {
         .font(include_bytes!("../assets/lucide.ttf").as_slice())
         .default_font(ui_font)
         .antialiasing(true);
+
     if let Some(font) = icon_font {
         loupe = loupe.font(font);
     }
@@ -958,6 +960,7 @@ impl App {
             None => app.import(audio),
         };
         app.lost = backup::find_lost();
+
         if !app.lost.is_empty() {
             app.overlay = Overlay::Recover;
         }
@@ -1164,22 +1167,27 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.overlay.clone();
         let mut task = self.with_overlay_time(message);
+
         if std::mem::discriminant(&self.overlay) != std::mem::discriminant(&before) {
             self.overlay_since = matches!(self.overlay, Overlay::None).then_some(None).unwrap_or(Some(Instant::now()));
         }
+
         if self.overlay != before {
             self.overlay_window = match self.overlay {
                 Overlay::None => self.main_window,
                 _ => self.opens_in_front(),
             };
+
             if self.overlay != Overlay::None && self.fx_window_at(self.focused).is_some() {
                 task = Task::batch([task, window::gain_focus(self.overlay_window)]);
             }
         }
         task = Task::batch([task, self.deliver_script_events()]);
         task = Task::batch([task, self.settle_fx_windows(), self.settle_stock_windows()]);
+
         if !self.a_window_of_ours(self.overlay_window) {
             self.overlay_window = self.main_window;
+
             if self.overlay.is_a_menu() {
                 self.overlay = Overlay::None;
                 self.overlay_since = None;
@@ -1247,6 +1255,7 @@ impl App {
                 | Message::Redo
                 | Message::Import
         );
+
         if (self.overlay != Overlay::None || self.screen == Screen::Home) && belongs_to_the_song && !fine_in_the_roll {
             return Task::none();
         }
@@ -1263,6 +1272,7 @@ impl App {
                 | Message::NewFromTemplate(_)
                 | Message::ProjectPicked(_)
         );
+
         if self.recording.is_some() && would_break_the_take {
             self.notice = Some("Stop recording first.".into());
             return Task::none();
@@ -1272,9 +1282,11 @@ impl App {
             Message::TakeReady { start, keep_from, retake, passes, punch, warning, result } => {
                 let printing = result.as_ref().ok().and_then(|(_, trouble)| trouble.clone());
                 self.place_take(start, keep_from, retake, passes, punch, result.map(|(sources, _)| sources));
+
                 if let Some(why) = printing {
                     self.problem = Some(format!("The take is kept dry, the Rec plugins could not be printed: {why}"));
                 }
+
                 if warning.is_some() {
                     self.problem = warning;
                 }
@@ -1283,6 +1295,7 @@ impl App {
                 if self.recording.is_some() {
                     return self.finish_recording();
                 }
+
                 if self.playing {
                     self.stop_playing();
                     self.seek(self.play_from);
@@ -1305,40 +1318,51 @@ impl App {
                 let hosts = self.plugin_hosts();
                 self.resources.look(&hosts);
                 self.look_for_touches();
+
                 return self.take_plugin_window_chords();
             }
             Message::Tick => {
                 let punched_out = self.recording.as_ref().and_then(|recording| recording.punch).is_some_and(|(_, to)| self.engine.position() >= to);
+
                 if punched_out {
                     return self.finish_recording();
                 }
+
                 if self.plugins_opening {
                     self.since_looked_in += 1;
+
                     if self.since_looked_in >= LOOK_IN_EVERY {
                         self.since_looked_in = 0;
                         self.nudge_racks();
                     }
                 }
+
                 if let Some(recording) = self.recording.as_mut() {
                     recording.taped.extend(self.engine.taped_keys());
+
                     if recording.began.is_none() {
                         recording.began = self.input.as_ref().and_then(Input::take_began).map(|at| self.engine.position_at(at));
                     }
                 }
+
                 if self.touches.due() {
                     self.keep_plugin_edits();
                 }
                 self.keep_writing();
                 self.take_falls();
+
                 if let Some(why) = loupe_plugins::sandbox::windows_that_failed().pop() {
                     self.problem = Some(why);
                 }
+
                 for open in &mut self.stocks {
                     open.editor.tick();
                 }
+
                 if self.copied.is_some_and(|at| at.elapsed() > COPIED_SHOWN_FOR) {
                     self.copied = None;
                 }
+
                 if let Some(input) = &self.input {
                     self.taking_shape = match self.recording.is_some() {
                         true => input.shape(),
@@ -1349,10 +1373,12 @@ impl App {
                 self.engine.collect();
                 self.settle = self.settle.saturating_sub(1);
                 let position = self.engine.position();
+
                 if position != self.playhead {
                     let was = std::mem::replace(&mut self.playhead, position);
                     self.follow(was);
                 }
+
                 return self.take_plugin_window_chords();
             }
             Message::Import => {
@@ -1371,6 +1397,7 @@ impl App {
             }
             Message::Picked(paths) => {
                 self.aim = None;
+
                 return self.import(paths);
             }
             Message::KeyTold(message) => self.key_told(message),
@@ -1384,10 +1411,12 @@ impl App {
                 if let Overlay::Sampler(track) = self.overlay {
                     return self.load_sample(track, path);
                 }
+
                 if files::is_a_project(&path) {
                     return self.ask_before(Pending::Dropped(path));
                 }
                 self.take_aim();
+
                 return self.import(vec![path]);
             }
             Message::Loaded(path, result) => {
@@ -1403,6 +1432,7 @@ impl App {
                         self.problem = Some(format!("Could not import {name}: {why}"));
                     }
                 }
+
                 if self.loading == 0 {
                     self.aim = None;
                 }
@@ -1410,6 +1440,7 @@ impl App {
             Message::Select(clip) => self.choose(clip),
             Message::ToggleSelect(clip) => {
                 let mut chosen = self.selection.clone();
+
                 if !chosen.remove(&clip) {
                     chosen.insert(clip);
                 }
@@ -1439,6 +1470,7 @@ impl App {
                 match self.chosen_tracks.contains(&track) {
                     true => {
                         let together: Vec<TrackId> = self.chosen_tracks.iter().copied().collect();
+
                         for chosen in together {
                             self.heights.insert(chosen, height);
                         }
@@ -1464,12 +1496,14 @@ impl App {
             Message::DuplicateClips => self.duplicate_clips(),
             Message::Delete => {
                 let chosen: Vec<ClipId> = self.selection.iter().copied().collect();
+
                 if !chosen.is_empty() {
                     self.delete_parts(chosen, None);
                 }
             }
             Message::Undo => {
                 self.keep_plugin_edits_first();
+
                 if let Some(earlier) = self.undo.pop() {
                     self.redo.push(std::mem::replace(&mut self.project, earlier));
                     self.restored();
@@ -1477,6 +1511,7 @@ impl App {
             }
             Message::Redo => {
                 self.keep_plugin_edits_first();
+
                 if let Some(later) = self.redo.pop() {
                     self.undo.push(std::mem::replace(&mut self.project, later));
                     self.restored();
@@ -1498,6 +1533,7 @@ impl App {
                     .collect();
                 self.transact(Some(Run::Gain(clip)), |project| {
                     let mut last = Outcome::Done;
+
                     for (clip, gain) in gains {
                         last = project.apply(Command::SetClipGain { clip, gain })?;
                     }
@@ -1532,6 +1568,7 @@ impl App {
                     Some(name) => settings::save("input", name),
                     None => settings::forget("input"),
                 };
+
                 if let Err(why) = saved {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
@@ -1563,6 +1600,7 @@ impl App {
                     self.edit(None, Command::SetBpm(bpm));
                 }
                 self.bpm = format_bpm(self.project.bpm);
+
                 return unfocus();
             }
             Message::SetView(view) => {
@@ -1598,6 +1636,7 @@ impl App {
                     self.engine.silence_notes();
                     self.typing.clear();
                 }
+
                 if self.overlay == Overlay::None && self.went_wrong().is_none() {
                     self.choose(None);
                     self.set_loop(None);
@@ -1613,6 +1652,7 @@ impl App {
             }
             Message::OpenClip(clip) => {
                 self.choose([clip]);
+
                 if self.project.clip(clip).is_some_and(|found| found.is_notes()) {
                     self.open_roll(clip);
                 } else {
@@ -1640,6 +1680,7 @@ impl App {
             }
             Message::TogglePrintTakes(track) => {
                 self.overlay = Overlay::None;
+
                 if let Some(on) = self.project.track(track).map(|t| !t.print_takes) {
                     self.edit(None, Command::SetPrintTakes { track, on });
                 }
@@ -1663,12 +1704,14 @@ impl App {
             }
             Message::VerticalDragChosen(chosen) => {
                 self.vertical_drag = chosen;
+
                 if let Err(why) = settings::save("vertical_drag", chosen.saved_as()) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
             }
             Message::HearingChosen(chosen) => {
                 self.hear_input = chosen;
+
                 if let Err(why) = settings::save("hear_input", chosen.saved_as()) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
@@ -1676,6 +1719,7 @@ impl App {
             }
             Message::HearThroughChainToggled(on) => {
                 self.hear_through_chain = on;
+
                 if let Err(why) = settings::save("hear_through_chain", if on { "on" } else { "off" }) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
@@ -1683,6 +1727,7 @@ impl App {
             }
             Message::ToggleRecordsNotes(track) => {
                 self.overlay = Overlay::None;
+
                 if let Some(on) = self.project.track(track).map(|t| !t.records_notes) {
                     self.edit(None, Command::SetRecordsNotes { track, on });
                     self.listen_if_armed();
@@ -1699,6 +1744,7 @@ impl App {
             }
             Message::RollEdit { clip, notes, chosen } => {
                 self.edit(Some(Run::Notes(clip)), Command::SetNotes { clip, notes });
+
                 if let Some(chosen) = chosen {
                     self.roll_chosen = chosen;
                 }
@@ -1714,6 +1760,7 @@ impl App {
             }
             Message::RollDone { remember_beats } => {
                 self.run = None;
+
                 if let Some(beats) = remember_beats {
                     self.roll_beats = beats;
                 }
@@ -1721,6 +1768,7 @@ impl App {
             Message::RollView(view) => self.roll_view = view,
             Message::ToggleTypingKeys => {
                 self.typing_keys = !self.typing_keys;
+
                 if !self.typing_keys {
                     for key in std::mem::take(&mut self.typing) {
                         self.sound(key, false);
@@ -1730,6 +1778,7 @@ impl App {
             }
             Message::TypedKey { key, down } => {
                 let fresh = if down { self.typing.insert(key) } else { self.typing.remove(&key) };
+
                 if fresh {
                     self.sound(key, down);
                 }
@@ -1737,6 +1786,7 @@ impl App {
             Message::Both(first, second) => {
                 let first = self.handle(*first);
                 let second = self.handle(*second);
+
                 return Task::batch([first, second]);
             }
             Message::ClipToTrack(clip, track) => {
@@ -1752,6 +1802,7 @@ impl App {
             Message::TogglePreview(clip) => self.toggle_preview(clip),
             Message::CopyText(copied) => {
                 self.copied = Some(Instant::now());
+
                 return iced::clipboard::write(copied);
             }
             Message::ShowInFolder(file) => {
@@ -1772,6 +1823,7 @@ impl App {
             }
             Message::MeterPointChosen { track, point } => {
                 self.overlay = Overlay::None;
+
                 if self.project.track(track).is_some_and(|found| found.meter != point) {
                     self.edit(None, Command::SetTrackMeter { track, point });
                     self.forget_track_meter(track);
@@ -1787,6 +1839,7 @@ impl App {
             Message::StopExport => self.stop_export.store(true, Ordering::Relaxed),
             Message::ClickedAway => {
                 let settled = self.overlay_since.is_none_or(|at| at.elapsed() > SETTLES_IN);
+
                 if settled {
                     return self.update(Message::CloseOverlay);
                 }
@@ -1824,6 +1877,7 @@ impl App {
                 if let (Overlay::TrackMenu { at, .. }, Some(found)) = (&self.overlay, self.project.track(track)) {
                     self.entry = found.name.clone();
                     self.overlay = Overlay::Rename { track, at: *at };
+
                     return Task::batch([text_input::focus(menus::ENTRY_ID), text_input::select_all(menus::ENTRY_ID)]);
                 }
             }
@@ -1839,10 +1893,12 @@ impl App {
                 let now = std::time::Instant::now();
                 let again = self.name_clicked.is_some_and(|(was, when)| was == track && now.duration_since(when) < DOUBLE_CLICK);
                 self.name_clicked = (!again).then_some((track, now));
+
                 if again {
                     if let Some(found) = self.project.track(track) {
                         self.entry = found.name.clone();
                         self.overlay = Overlay::Rename { track, at: Point::ORIGIN };
+
                         return Task::batch([text_input::focus(menus::ENTRY_ID), text_input::select_all(menus::ENTRY_ID)]);
                     }
                 }
@@ -1851,6 +1907,7 @@ impl App {
                 if let Some(fx) = self.chain_of(spot).and_then(|chain| chain.get(slot)) {
                     self.entry = fx.name.clone();
                     self.overlay = Overlay::RenameFx(spot, slot);
+
                     return Task::batch([text_input::focus(menus::ENTRY_ID), text_input::select_all(menus::ENTRY_ID)]);
                 }
             }
@@ -1858,6 +1915,7 @@ impl App {
                 if let Some(found) = self.project.track(track) {
                     self.entry = found.name.clone();
                     self.overlay = Overlay::Rename { track, at };
+
                     return Task::batch([text_input::focus(menus::ENTRY_ID), text_input::select_all(menus::ENTRY_ID)]);
                 }
             }
@@ -1870,6 +1928,7 @@ impl App {
             Message::ClipNameTyped(typed) => self.clip_name = typed,
             Message::ClipNameEntered(clip) => {
                 let same = self.project.clip(clip).is_some_and(|found| found.called() == self.clip_name.trim());
+
                 if !same {
                     let name = Some(self.clip_name.clone());
                     self.edit(None, Command::RenameClip { clip, name });
@@ -1910,6 +1969,7 @@ impl App {
                 Overlay::SaveName => {
                     let name = self.entry.clone();
                     self.save_named(&name);
+
                     if !self.dirty {
                         if let Some(pending) = self.after_saving.take() {
                             return self.go_on(pending);
@@ -1925,6 +1985,7 @@ impl App {
             Message::DuplicateTrack(track) => {
                 self.overlay = Overlay::None;
                 let height = self.heights.get(&track).copied();
+
                 if let (Some(Outcome::Track(copy)), Some(height)) = (self.edit(None, Command::DuplicateTrack(track)), height) {
                     self.heights.insert(copy, height);
                 }
@@ -1943,11 +2004,13 @@ impl App {
             }
             Message::MixerToItsOwnWindow => {
                 self.overlay = Overlay::None;
+
                 return self.mixer_to_its_own_window();
             }
             Message::MixerBackUnderTheSong => {
                 self.overlay = Overlay::None;
                 let _ = settings::save("mixer_alone", "no");
+
                 if let Some(window) = self.mixer_window.take() {
                     return window::close(window);
                 }
@@ -1966,16 +2029,21 @@ impl App {
             Message::WindowClosed(window) => {
                 if self.stock_at(window).is_some() {
                     self.stocks.retain(|open| open.id != window);
+
                     if self.focused == window {
                         self.focused = self.main_window;
                     }
+
                     return window::close(window);
                 }
+
                 if !self.going && self.fx_window_at(window).is_some() {
                     self.fx_windows.retain(|fx| fx.id != window);
+
                     if self.focused == window {
                         self.focused = self.main_window;
                     }
+
                     return window::close(window);
                 }
                 match closing::window_closed(window, self.main_window, self.mixer_window, self.going) {
@@ -1983,13 +2051,16 @@ impl App {
                         self.mixer_window = None;
                         self.mixer_open = false;
                         let _ = settings::save("mixer", "closed");
+
                         return window::close(window);
                     }
                     closing::Closing::Quit => {
                         let next = self.ask_before(Pending::Quit);
+
                         if matches!(self.overlay, Overlay::ConfirmDiscard(_)) {
                             return Task::batch([next, window::gain_focus(self.main_window)]);
                         }
+
                         return next;
                     }
                     closing::Closing::Ignore => {}
@@ -2008,6 +2079,7 @@ impl App {
                 let (Some(from), Some(to)) = (self.mixer_drag.take(), self.mixer_over.take()) else {
                     return Task::none();
                 };
+
                 if from == to {
                     return Task::none();
                 }
@@ -2025,6 +2097,7 @@ impl App {
             }
             Message::MixerReleased => {
                 self.resizing_mixer = false;
+
                 if let Err(why) = settings::save("mixer_height", &self.mixer_height.round().to_string()) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
@@ -2034,6 +2107,7 @@ impl App {
                     iced::mouse::ScrollDelta::Lines { y, .. } => y.signum() * (y != 0.0) as u8 as f32,
                     iced::mouse::ScrollDelta::Pixels { y, .. } => y / 50.0,
                 };
+
                 if notches != 0.0 {
                     match level {
                         mixer::Level::Track(track) => {
@@ -2074,6 +2148,7 @@ impl App {
             Message::SlideTake { clip, offset } => {
                 let Some(found) = self.project.clip(clip) else { return Task::none() };
                 let len = found.len;
+
                 if found.offset as i64 != offset && offset >= 0 {
                     self.edit(Some(Run::Slide(clip)), Command::TrimClip { clip, offset: offset as Frames, len });
                 }
@@ -2092,6 +2167,7 @@ impl App {
                 self.plugin_filter.clear();
                 self.plugin_highlight = 0;
                 self.overlay = Overlay::MasterPlugins;
+
                 return text_input::focus(plugins::FILTER_ID);
             }
             Message::AddMasterPlugin(which) => {
@@ -2124,6 +2200,7 @@ impl App {
                 self.plugin_filter.clear();
                 self.plugin_highlight = 0;
                 self.overlay = Overlay::MonitorPlugins;
+
                 return text_input::focus(plugins::FILTER_ID);
             }
             Message::AddMonitorPlugin(which) => {
@@ -2154,15 +2231,18 @@ impl App {
             Message::MidiInputToggled(port) => self.toggle_midi_input(port),
             Message::ToggleSnap => {
                 self.snap = !self.snap;
+
                 if let Err(why) = settings::save("snap", if self.snap { "on" } else { "off" }) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
             }
             Message::TrimClip { clip, start, offset, len } => {
                 let trims = self.trims_following(clip, start, offset, len);
+
                 if !trims.is_empty() {
                     self.transact(Some(Run::Trim(clip)), |project| {
                         let mut last = Outcome::Done;
+
                         for (clip, track, start, offset, len) in trims {
                             project.apply(Command::TrimClip { clip, offset, len })?;
                             last = project.apply(Command::MoveClip { clip, track, start })?;
@@ -2179,6 +2259,7 @@ impl App {
                     .filter(|(clip, at)| *at > clip.start && *at < clip.end() && (lane.is_none() || clip.lane == lane))
                     .map(|(clip, at)| (clip.id, at))
                     .collect();
+
                 if !splits.is_empty() {
                     self.transact(None, |project| {
                         for (clip, at) in splits {
@@ -2194,12 +2275,14 @@ impl App {
                     .level_press
                     .is_some_and(|(last, at)| last == level && at.elapsed() < DOUBLE_CLICK);
                 self.level_press = Some((level, Instant::now()));
+
                 if pressed_twice {
                     let gain = match level {
                         mixer::Level::Master => Some(self.project.master),
                         mixer::Level::Track(track) => self.project.track(track).map(|track| track.gain),
                         mixer::Level::Clip(clip) => self.project.clip(clip).map(|clip| clip.gain),
                     };
+
                     if let Some(gain) = gain {
                         self.entry = if level == mixer::Level::Master {
                             mixer::percent_text(gain)
@@ -2207,6 +2290,7 @@ impl App {
                             mixer::level_text(gain)
                         };
                         self.editing_level = Some(level);
+
                         return Task::batch([
                             text_input::focus(mixer::LEVEL_ENTRY_ID),
                             text_input::select_all(mixer::LEVEL_ENTRY_ID),
@@ -2217,11 +2301,14 @@ impl App {
             Message::LevelEntered => {
                 if self.editing_level == Some(mixer::Level::Master) {
                     self.editing_level = None;
+
                     if let Some(percent) = mixer::percent_from_typed(&self.entry) {
                         self.edit(None, Command::SetMasterGain(percent / 100.0));
                     }
+
                     return unfocus();
                 }
+
                 if let (Some(level), Some(db)) = (self.editing_level.take(), mixer::db_from_typed(&self.entry)) {
                     let fader = mixer::gain_from_db(db.clamp(mixer::SILENT_DB, mixer::LOUDEST_DB));
                     let command = match level {
@@ -2234,6 +2321,7 @@ impl App {
                     };
                     self.edit(None, command);
                 }
+
                 return unfocus();
             }
             Message::MasterPercent(percent) => {
@@ -2252,6 +2340,7 @@ impl App {
             Message::SetTrackHidden { track, hidden } => {
                 self.overlay = Overlay::None;
                 self.edit(None, Command::SetTrackHidden { track, hidden });
+
                 if hidden {
                     let name = self.project.track(track).map(|found| found.name.clone()).unwrap_or_default();
                     self.notice = Some(format!("{name} is hidden. Bring it back from the mixer, or the View menu."));
@@ -2262,6 +2351,7 @@ impl App {
                     self.notice = Some("Select clips first, then Alt+Up or Alt+Down moves them a track.".into());
                     return Task::none();
                 }
+
                 if !self.selection.is_empty() {
                     self.nudge_clips(down);
                     return Task::none();
@@ -2274,9 +2364,11 @@ impl App {
                     .filter(|(_, track)| self.chosen_tracks.contains(&track.id))
                     .map(|(at, _)| at)
                     .collect();
+
                 if down {
                     order.reverse();
                 }
+
                 for at in order {
                     let Some(track) = self.project.tracks.get(at).map(|found| found.id) else {
                         continue;
@@ -2314,6 +2406,7 @@ impl App {
                 let shortest = theme::MIN_TRACK_HEIGHT;
                 let tallest = theme::MAX_TRACK_HEIGHT;
                 let standard = self.palette.track_height;
+
                 for track in &self.project.tracks {
                     let was = self.heights.get(&track.id).copied().unwrap_or(standard);
                     self.heights.insert(track.id, (was * by).clamp(shortest, tallest));
@@ -2324,6 +2417,7 @@ impl App {
             Message::ShowHiddenTracks => {
                 self.overlay = Overlay::None;
                 let out_of_sight: Vec<TrackId> = self.project.tracks.iter().filter(|track| track.hidden).map(|track| track.id).collect();
+
                 for track in out_of_sight {
                     self.edit(None, Command::SetTrackHidden { track, hidden: false });
                 }
@@ -2343,6 +2437,7 @@ impl App {
                 self.plugin_filter.clear();
                 self.plugin_highlight = 0;
                 self.overlay = Overlay::Plugins(track);
+
                 return text_input::focus(plugins::FILTER_ID);
             }
             Message::PluginFilter(typed) => {
@@ -2380,6 +2475,7 @@ impl App {
                 self.plugin_filter.clear();
                 self.plugin_highlight = 0;
                 self.overlay = Overlay::ClipPlugins(clip);
+
                 return text_input::focus(plugins::FILTER_ID);
             }
             Message::AddClipPlugin(clip, which) => {
@@ -2401,6 +2497,7 @@ impl App {
             }
             Message::MoveClipPlugin(clip, slot, to) => {
                 let most = self.project.clip(clip).map(|found| found.fx.len()).unwrap_or(0);
+
                 if to < most && to != slot {
                     self.edit(None, Command::MoveClipFx { clip, slot, to });
                 }
@@ -2409,6 +2506,7 @@ impl App {
             Message::OpenKnobs(spot, slot) => {
                 self.plugin_filter.clear();
                 self.overlay = Overlay::Knobs(spot, slot);
+
                 return text_input::focus(plugins::FILTER_ID);
             }
             Message::RemoveClipPlugin(clip, slot) => {
@@ -2445,6 +2543,7 @@ impl App {
             }
             Message::PluginHighlight(step) => {
                 let count = self.in_the_picker().len();
+
                 if count > 0 {
                     let last = count - 1;
                     self.plugin_highlight = (self.plugin_highlight as i32 + step).clamp(0, last as i32) as usize;
@@ -2458,6 +2557,7 @@ impl App {
                     (Some(which), Overlay::ClipPlugins(clip)) => Some(Message::AddClipPlugin(*clip, which)),
                     _ => None,
                 };
+
                 if let Some(next) = next {
                     return self.update(next);
                 }
@@ -2493,6 +2593,7 @@ impl App {
             }
             Message::FromStock(window, inner) => {
                 self.focused = window;
+
                 return self.handle(*inner);
             }
             Message::StockTurned(change) => {
@@ -2523,6 +2624,7 @@ impl App {
                     stockwin::Spot::Monitor => Some(Command::BypassMonitorChain { bypassed: self.project.monitor_fx_on }),
                     stockwin::Spot::Clip(_) => None,
                 };
+
                 if let Some(command) = turn {
                     self.edit(None, command);
                 }
@@ -2544,18 +2646,22 @@ impl App {
                     .send_press
                     .is_some_and(|(last, at)| last == (from, to) && at.elapsed() < DOUBLE_CLICK);
                 self.send_press = Some(((from, to), Instant::now()));
+
                 if self.editing_send != Some((from, to)) {
                     self.editing_send = None;
                 }
+
                 if twice {
                     let gain = self
                         .project
                         .track(from)
                         .and_then(|track| track.sends.iter().find(|send| send.to == to))
                         .map(|send| send.gain);
+
                     if let Some(gain) = gain {
                         self.entry = mixer::level_text(gain);
                         self.editing_send = Some((from, to));
+
                         return Task::batch([
                             text_input::focus(routing::SEND_ENTRY_ID),
                             text_input::select_all(routing::SEND_ENTRY_ID),
@@ -2567,6 +2673,7 @@ impl App {
                 if let (Some((from, to)), Some(gain)) = (self.editing_send.take(), routing::gain_from(&self.entry)) {
                     self.edit(None, Command::SetSendGain { from, to, gain });
                 }
+
                 return unfocus();
             }
             Message::SendPreFader { from, to, pre_fader } => {
@@ -2587,10 +2694,12 @@ impl App {
             }
             Message::OpenProject => {
                 self.open_next_safely = self.wants_safe_open();
+
                 return self.ask_to_open();
             }
             Message::OpenWithPluginsOff => {
                 self.open_next_safely = true;
+
                 return self.ask_to_open();
             }
             Message::PluginsBackOn => self.plugins_back_on(),
@@ -2617,10 +2726,12 @@ impl App {
             Message::SaveAsTemplate => {
                 self.overlay = Overlay::TemplateName;
                 self.entry = self.path.as_deref().map(home::stem).unwrap_or_default();
+
                 return Task::batch([text_input::focus(menus::ENTRY_ID), text_input::select_all(menus::ENTRY_ID)]);
             }
             Message::ProjectPicked(path) => {
                 let safely = std::mem::take(&mut self.open_next_safely) || self.wants_safe_open();
+
                 if let Some(path) = path {
                     return self.read_project(path, false, safely);
                 }
@@ -2632,11 +2743,13 @@ impl App {
                     Ok(opened) => {
                         self.set_plugins_off(safely);
                         self.adopt(path, opened, as_template);
+
                         if let Some(original) = self.recovering.take() {
                             self.path = original;
                             self.dirty = true;
                             self.revision += 1;
                         }
+
                         return self.mixer_follows_the_song();
                     }
                     Err(why) => {
@@ -2649,12 +2762,14 @@ impl App {
                 if self.overlay.is_a_menu() {
                     self.overlay = Overlay::None;
                 }
+
                 return self.save();
             }
             Message::SaveAs => {
                 if self.overlay.is_a_menu() {
                     self.overlay = Overlay::None;
                 }
+
                 return self.save_as();
             }
             Message::SaveElsewhere => return self.save_elsewhere(),
@@ -2705,11 +2820,13 @@ impl App {
             Message::ScaleEntered => {
                 let typed = self.scale_text.parse::<f64>().unwrap_or(self.scale);
                 self.apply_scale(typed);
+
                 return unfocus();
             }
             Message::ScaleReset => self.apply_scale(1.0),
             Message::PickFolder => {
                 let start_in = settings::home_folder(self.folder.as_deref());
+
                 return Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
@@ -2748,6 +2865,7 @@ impl App {
                     }
                     Err(why) => self.autosave_problem = Some(why),
                 }
+
                 return unfocus();
             }
             Message::KeptTyped(typed) => {
@@ -2765,6 +2883,7 @@ impl App {
                     }
                     Err(why) => self.autosave_problem = Some(why),
                 }
+
                 return unfocus();
             }
             Message::Recover => return self.recover(),
@@ -2792,6 +2911,7 @@ impl App {
             Message::LeaveFallenOn => self.settle_fallen(false),
             Message::CheckUpdatesOnStart(on) => {
                 self.check_updates = on;
+
                 if let Err(why) = settings::save("check_updates", if on { "on" } else { "off" }) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
@@ -2802,24 +2922,29 @@ impl App {
             },
             Message::SettingsTab(tab) => {
                 self.settings_tab = tab;
+
                 if tab == SettingsTab::Audio {
                     self.refresh_audio_lists();
                 }
             }
             Message::AudioDriverChosen(driver) => {
                 let chosen = Device { driver: Some(driver.0), output: None, ..self.audio.clone() };
+
                 if chosen.driver.as_deref() == Some("ASIO") && chosen != self.audio {
                     self.audio = chosen;
                     let _ = settings::save("audio_driver", "ASIO");
                     let _ = settings::forget("audio_output");
                     self.refresh_audio_lists();
                     self.notice = Some("Now pick your ASIO device under Output.".into());
+
                     return Task::none();
                 }
+
                 return self.choose_audio(chosen);
             }
             Message::AudioOutputChosen(name) => {
                 let output = (name != audio_settings::SYSTEM_OUTPUT).then_some(name);
+
                 return self.choose_audio(Device { output, ..self.audio.clone() });
             }
             Message::AudioRateChosen(rate) => return self.choose_audio(Device { rate: rate.0, ..self.audio.clone() }),
@@ -2828,24 +2953,28 @@ impl App {
             Message::ToggleMetronome => {
                 self.metronome = !self.metronome;
                 self.engine.set_metronome(self.metronome);
+
                 if let Err(why) = settings::save("metronome", if self.metronome { "on" } else { "off" }) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
             }
             Message::RecordOffsetChosen(RecordOffset(ms)) => {
                 self.record_offset_ms = ms;
+
                 if let Err(why) = settings::save("record_offset", &ms.to_string()) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
             }
             Message::PrerollChosen(CountIn(bars)) => {
                 self.preroll_bars = bars;
+
                 if let Err(why) = settings::save("preroll", &bars.to_string()) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
             }
             Message::TogglePunch => {
                 self.punch = !self.punch;
+
                 if let Err(why) = settings::save("punch", if self.punch { "on" } else { "off" }) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
@@ -2854,12 +2983,14 @@ impl App {
             }
             Message::CountInChosen(CountIn(bars)) => {
                 self.count_in_bars = bars;
+
                 if let Err(why) = settings::save("count_in", &bars.to_string()) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
             }
             Message::FollowChosen(follow) => {
                 self.follow = follow;
+
                 if let Err(why) = settings::save("follow", follow.saved_as()) {
                     self.problem = Some(format!("Could not save settings: {why}"));
                 }
@@ -2968,6 +3099,7 @@ impl App {
     fn keep_for_undo(&mut self, before: Project, run: Option<Run>) {
         if run.is_none() || run != self.run {
             self.undo.push(before);
+
             if self.undo.len() > UNDO_STEPS {
                 self.undo.remove(0);
             }
@@ -2990,6 +3122,7 @@ impl App {
         change: impl FnOnce(&mut Project) -> Result<Outcome, CommandError>,
     ) -> Option<Outcome> {
         let a_new_step = run.is_none() || run != self.run;
+
         if a_new_step && self.plugin_edits_owed() {
             self.keep_plugin_edits_first();
         }
@@ -3012,6 +3145,7 @@ impl App {
                 self.engine.set_project(&self.project);
                 self.chains_if_changed();
                 let timeline_looks_the_same = matches!(run, Some(Run::Master | Run::TrackGain(_)));
+
                 if !timeline_looks_the_same {
                     self.cache.clear();
                 }
@@ -3032,6 +3166,7 @@ impl App {
 
     fn chains_if_changed(&mut self) {
         let shape = self.fx_shape();
+
         if shape != self.fx_was && self.follow_chains() {
             self.fx_was = shape;
         }
@@ -3049,21 +3184,26 @@ impl App {
             && self.project.monitor_fx.is_empty()
             && self.project.tracks.iter().all(|track| track.fx.is_empty())
             && self.project.tracks.iter().flat_map(|track| track.clips.iter()).all(|clip| clip.fx.is_empty());
+
         if bare {
             return;
         }
         let Some(mut racks) = self.borrow_racks() else { return };
         let saved = racks.everything_saved();
         self.racks.keep(racks);
+
         for (track, slot, state) in saved.tracks {
             let _ = self.project.apply(Command::SetFxState { track, slot, state });
         }
+
         for (clip, slot, state) in saved.clips {
             let _ = self.project.apply(Command::SetClipFxState { clip, slot, state });
         }
+
         for (slot, state) in saved.master {
             let _ = self.project.apply(Command::SetMasterFxState { slot, state });
         }
+
         for (slot, state) in saved.monitor {
             let _ = self.project.apply(Command::SetMonitorFxState { slot, state });
         }
@@ -3128,17 +3268,21 @@ impl App {
             return;
         };
         let label = self.fx_label(track, slot);
+
         if !loupe_plugins::rack::is_built_in(&fx.path) {
             let seat = self.project.tracks.iter().position(|t| t.id == track).unwrap_or(0) as i64;
             let on = self.project.tracks.iter().find(|t| t.id == track).map(|t| t.name.clone()).unwrap_or_default();
             let named = loupe_engine::WindowName { track: on.clone(), seat, label: label.clone() };
+
             if self.show_on_the_audio_thread(Touched::Track(track, slot), Some(named)) {
                 return;
             }
+
             if let Some(mut racks) = self.take_or_make_racks() {
                 racks.follow(&self.project);
                 let _ = racks.on_track(track, slot, &on, seat);
                 let _ = racks.called(track, slot, &label);
+
                 if let Err(why) = racks.show(track, slot) {
                     self.problem = Some(why);
                 }
@@ -3148,6 +3292,7 @@ impl App {
             } else {
                 self.problem = Some("Loupe could not reach its plugins just now. Try again.".into());
             }
+
             return;
         }
         let values: Vec<f32> = fx.state.chunks_exact(4).map(|four| f32::from_le_bytes([four[0], four[1], four[2], four[3]])).collect();
@@ -3177,12 +3322,15 @@ impl App {
         let Some(fx) = self.project.clip(clip).and_then(|found| found.fx.get(slot)).cloned() else {
             return;
         };
+
         if !loupe_plugins::rack::is_built_in(&fx.path) {
             if self.show_on_the_audio_thread(Touched::Clip(clip, slot), None) {
                 return;
             }
+
             if let Some(mut racks) = self.take_or_make_racks() {
                 racks.follow(&self.project);
+
                 if let Err(why) = racks.show_clip(clip, slot) {
                     self.problem = Some(why);
                 }
@@ -3192,6 +3340,7 @@ impl App {
             } else {
                 self.problem = Some("Loupe could not reach its plugins just now. Try again.".into());
             }
+
             return;
         }
         let values: Vec<f32> = fx.state.chunks_exact(4).map(|four| f32::from_le_bytes([four[0], four[1], four[2], four[3]])).collect();
@@ -3210,6 +3359,7 @@ impl App {
     fn plugin_changed(&mut self, changes: Vec<(usize, f32)>) {
         let Some(window) = self.stock_ref() else { return };
         let (spot, slot) = (window.spot, window.slot);
+
         if changes.is_empty() {
             return;
         }
@@ -3231,6 +3381,7 @@ impl App {
             stockwin::Spot::Master => self.project.master_fx.get(slot).map(|fx| fx.state.clone()).unwrap_or_default(),
             stockwin::Spot::Monitor => self.project.monitor_fx.get(slot).map(|fx| fx.state.clone()).unwrap_or_default(),
         };
+
         for (knob, value) in &changes {
             match spot {
                 stockwin::Spot::Track(track) => self.engine.tweak(track, slot, *knob, *value),
@@ -3238,6 +3389,7 @@ impl App {
                 stockwin::Spot::Master | stockwin::Spot::Monitor => {}
             }
             let at = knob * 4;
+
             if state.len() < at + 4 {
                 state.resize(at + 4, 0);
             }
@@ -3277,6 +3429,7 @@ impl App {
 
     pub(crate) fn keep_writing(&mut self) {
         let Some(writer) = self.writing else { return };
+
         if writer.mode != loupe_engine::Mode::Latch || !self.playing {
             return;
         }
@@ -3295,9 +3448,11 @@ impl App {
         let Some(writer) = self.writing.take() else { return };
         let at = self.playhead;
         let before = self.project.clone();
+
         if let Some(shape) = self.project.envelopes.iter_mut().find(|shape| shape.target == writer.target) {
             shape.stop_writing(&writer, at);
         }
+
         if writer.mode == loupe_engine::Mode::Latch {
             self.writing = Some(writer);
             return;
@@ -3311,30 +3466,36 @@ impl App {
         self.project.all_fx_on.hash(&mut hasher);
         self.project.master_fx_on.hash(&mut hasher);
         self.project.monitor_fx_on.hash(&mut hasher);
+
         for fx in self.project.master_fx.iter().chain(self.project.monitor_fx.iter()) {
             fx.path.hash(&mut hasher);
             fx.index.hash(&mut hasher);
             fx.bypassed.hash(&mut hasher);
             fx.mix.to_bits().hash(&mut hasher);
+
             if !loupe_plugins::rack::is_built_in(&fx.path) {
                 fx.state.hash(&mut hasher);
             }
         }
+
         for track in &self.project.tracks {
             if track.fx.is_empty() {
                 continue;
             }
             track.id.hash(&mut hasher);
             track.fx_on.hash(&mut hasher);
+
             for fx in &track.fx {
                 fx.path.hash(&mut hasher);
                 fx.index.hash(&mut hasher);
                 fx.bypassed.hash(&mut hasher);
+
                 if !loupe_plugins::rack::is_built_in(&fx.path) {
                     fx.state.hash(&mut hasher);
                 }
             }
         }
+
         for clip in self.project.tracks.iter().flat_map(|track| track.clips.iter()) {
             if clip.fx.is_empty() {
                 continue;
@@ -3346,10 +3507,12 @@ impl App {
             clip.stretch.to_bits().hash(&mut hasher);
             clip.source.path.hash(&mut hasher);
             self.project.bpm.to_bits().hash(&mut hasher);
+
             for fx in &clip.fx {
                 fx.path.hash(&mut hasher);
                 fx.index.hash(&mut hasher);
                 fx.bypassed.hash(&mut hasher);
+
                 if !loupe_plugins::rack::is_built_in(&fx.path) {
                     fx.state.hash(&mut hasher);
                 }
@@ -3367,6 +3530,7 @@ impl App {
         self.note_plugins_for_crashes();
         self.plugins_opening = racks.still_opening();
         self.read_peeks();
+
         if let Some(first) = troubles.first() {
             self.problem = Some(first.clone());
         }
@@ -3384,6 +3548,7 @@ impl App {
         self.bpm = format_bpm(self.project.bpm);
         self.engine.set_project(&self.project);
         self.cache.clear();
+
         if self.follow_chains() {
             self.fx_was = self.fx_shape();
         }
@@ -3403,16 +3568,19 @@ impl App {
 
     pub(crate) fn listen_if_armed(&mut self) {
         let heard = self.armed_audio_tracks();
+
         if heard.is_empty() {
             self.engine.hear_on(&[]);
             self.engine.stop_hearing();
             self.input = None;
             self.input_peaks.clear();
+
             return;
         }
         let rolling = self.recording.is_some();
         let through = self.hear_input.wants_input(true, rolling);
         self.engine.hear_on(if through { &heard } else { &[] });
+
         if self.input.is_some() {
             return;
         }
@@ -3449,6 +3617,7 @@ impl App {
         self.scale_text = format_scale(scale);
         self.pixels_per_point = pointer::pixels_per_point(scale);
         self.cache.clear();
+
         if let Err(why) = settings::save("scale", &format_scale(scale)) {
             self.problem = Some(format!("Could not save settings: {why}"));
         }
@@ -3507,12 +3676,14 @@ impl App {
     fn import(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
         let rate = self.project.rate;
         self.loading += paths.len();
+
         if !paths.is_empty() {
             self.problem = None;
             self.screen = Screen::Song;
         }
         Task::batch(paths.into_iter().map(|path| {
             let already_here = self.project.sources.iter().find(|kept| kept.path == path && !kept.frames.is_empty());
+
             if let Some(source) = already_here {
                 return Task::done(Message::Loaded(path, Ok(source.clone())));
             }
@@ -3561,8 +3732,10 @@ impl App {
             };
             project.apply(Command::AddClip { track, source, start })
         });
+
         if let Some(Outcome::Clip(clip)) = placed {
             self.choose([clip]);
+
             if first {
                 self.show_whole_song();
             }
@@ -3579,6 +3752,7 @@ impl App {
 
     fn split(&mut self) {
         let targets = self.split_targets();
+
         if targets.is_empty() {
             return;
         }
@@ -3586,11 +3760,13 @@ impl App {
         let reselect = self.selected.is_some();
         let made = self.transact(None, |project| {
             let mut last = Outcome::Done;
+
             for clip in targets {
                 last = project.apply(Command::SplitClip { clip, at })?;
             }
             Ok(last)
         });
+
         if let (true, Some(Outcome::Clip(right))) = (reselect, made) {
             self.choose([right]);
         }
@@ -3607,6 +3783,7 @@ impl App {
         let loop_range = self.loop_range.map(|(from, to)| (from as f64 / rate, to as f64 / rate));
         let round = following::round_at(at, loop_range, self.project.length() as f64 / rate, endless);
         let scroll = self.follow.scroll(sight, was as f64 / rate, at, round);
+
         if scroll != self.view.scroll {
             self.view.scroll = scroll;
             self.cache.clear();
@@ -3617,12 +3794,15 @@ impl App {
         if let Some(open) = self.stock_at(window) {
             return self.stock_window_view(open);
         }
+
         if let Some(fx) = self.fx_window_at(window) {
             return self.fx_window_view(fx.spot);
         }
+
         if window == self.main_window {
             return self.view();
         }
+
         if self.mixer_window != Some(window) {
             return self.closing_window_view();
         }
@@ -3636,6 +3816,7 @@ impl App {
         if let Some(open) = self.stock_at(window) {
             return open.editor.name.clone();
         }
+
         if let Some(fx) = self.fx_window_at(window) {
             return format!("FX — {}", self.chain_name(fx.spot));
         }
@@ -3728,6 +3909,7 @@ impl App {
             true => self.overlay(),
             false => Space::new(0, 0).into(),
         };
+
         if self.screen == Screen::Home {
             return stack![self.home(), overlay, self.opening_layer()].into();
         }
@@ -3767,17 +3949,21 @@ impl App {
             (true, Side::Left) => row![self.pool(), upright_rule(palette), timeline],
         };
         let mut song = column![self.transport(), rule(palette)];
+
         if let Some(banner) = self.audio_banner() {
             song = song.push(banner).push(rule(palette));
         }
+
         if let Some(banner) = self.safe_banner() {
             song = song.push(banner).push(rule(palette));
         }
         let lid = container(Space::new(Length::Fill, 8)).style(move |_| palette.shadow_below(0.8));
         song = song.push(stack![middle.height(Length::Fill), lid]);
+
         if self.mixer_open && self.mixer_window.is_none() {
             song = song.push(rule(palette)).push(self.mixer());
         }
+
         if let Some(status) = self.status() {
             song = song.push(rule(palette)).push(status);
         }
@@ -3801,6 +3987,7 @@ impl App {
 
     fn exporting_layer(&self) -> Element<'_, Message> {
         let palette = self.palette;
+
         if !self.exporting {
             return Space::new(0, 0).into();
         }
@@ -3859,6 +4046,7 @@ impl App {
 
     fn monitor_lag(&self) -> Option<String> {
         let frames = self.engine.monitor_lag();
+
         if frames == 0 {
             return None;
         }
@@ -4007,6 +4195,7 @@ impl App {
             (BarItem::Import, import.into()),
         ];
         let mut bar = row![self.file_button(), scripts, self.view_button(), self.help_button(), Space::with_width(6)].spacing(8).align_y(Alignment::Center);
+
         for item in palette.top_bar_items() {
             let piece = match item {
                 BarItem::Gap => Some(horizontal_space().into()),
@@ -4365,21 +4554,27 @@ impl App {
         let Some(fx) = self.project.master_fx.get(slot).cloned() else {
             return;
         };
+
         if loupe_plugins::rack::is_built_in(&fx.path) {
             let values: Vec<f32> = fx.state.chunks_exact(4).map(|four| f32::from_le_bytes([four[0], four[1], four[2], four[3]])).collect();
             let peek = self.peek_at(racks::Spot::Master(slot));
             let rate = self.engine.rate() as f32;
             let bpm = self.project.bpm as f32;
+
             if let Some(window) = stockwin::Window::open(stockwin::Spot::Master, slot, fx.index, &fx.name, &values, peek, rate, bpm) {
                 self.stocks_waiting.push(window);
             }
+
             return;
         }
+
         if self.show_on_the_audio_thread(Touched::Master(slot), None) {
             return;
         }
+
         if let Some(mut racks) = self.take_or_make_racks() {
             racks.follow(&self.project);
+
             if let Err(why) = racks.show_master(slot) {
                 self.problem = Some(why);
             }
@@ -4399,21 +4594,27 @@ impl App {
         let Some(fx) = self.project.monitor_fx.get(slot).cloned() else {
             return;
         };
+
         if loupe_plugins::rack::is_built_in(&fx.path) {
             let values: Vec<f32> = fx.state.chunks_exact(4).map(|four| f32::from_le_bytes([four[0], four[1], four[2], four[3]])).collect();
             let peek = self.peek_at(racks::Spot::Monitor(slot));
             let rate = self.engine.rate() as f32;
             let bpm = self.project.bpm as f32;
+
             if let Some(window) = stockwin::Window::open(stockwin::Spot::Monitor, slot, fx.index, &fx.name, &values, peek, rate, bpm) {
                 self.stocks_waiting.push(window);
             }
+
             return;
         }
+
         if self.show_on_the_audio_thread(Touched::Monitor(slot), None) {
             return;
         }
+
         if let Some(mut racks) = self.take_or_make_racks() {
             racks.follow(&self.project);
+
             if let Err(why) = racks.show_monitor(slot) {
                 self.problem = Some(why);
             }
@@ -4441,6 +4642,7 @@ impl App {
         self.held_back.clear();
         self.slot_latency.clear();
         let Ok(held) = self.peeks.lock() else { return };
+
         for (spot, peek) in held.iter() {
             let (owner, slot, on_clip) = match spot {
                 racks::Spot::Track(track, slot) => (track.0, *slot, false),
@@ -4448,12 +4650,15 @@ impl App {
                 racks::Spot::Master(slot) => (MASTER_OWNER, *slot, false),
                 racks::Spot::Monitor(slot) => (MONITOR_OWNER, *slot, false),
             };
+
             if peek.held_back {
                 self.held_back.insert((owner, slot, on_clip));
             }
+
             if peek.latency > 0 {
                 self.slot_latency.insert((owner, slot, on_clip), peek.latency);
             }
+
             for (knob, name) in peek.knobs.iter().enumerate() {
                 self.knob_names.insert((owner, slot, knob, on_clip), name.clone());
             }
@@ -4484,6 +4689,7 @@ impl App {
     pub(crate) fn load_held_back_plugin(&mut self, spot: stockwin::Spot, slot: usize) {
         let Some(mut racks) = self.take_or_make_racks() else {
             self.problem = Some("Loupe could not reach its plugins just now. Try again.".into());
+
             return;
         };
         let asked = match spot {
@@ -4492,6 +4698,7 @@ impl App {
             stockwin::Spot::Master => racks.load_master(slot),
             stockwin::Spot::Monitor => racks.load_monitor(slot),
         };
+
         if let Err(why) = asked {
             self.problem = Some(why);
         }
@@ -4566,6 +4773,7 @@ mod overlay_window_tests {
             Message::MixerMenu { at: Point::new(8.0, 8.0) },
             Message::TrackMenu { track, at: Point::new(8.0, 8.0) },
         ];
+
         for open in opens {
             let named = format!("{open:?}");
             let _ = app.update(open);
@@ -4761,6 +4969,7 @@ mod automation_undo {
         let _ = app.update(Message::AddEnvelope(target));
         let points = |app: &App| app.project.envelope(target).map_or(0, |shape| shape.points.len());
         let start = points(&app);
+
         for (at, value) in [(48_000, 0.5), (96_000, 0.8), (144_000, 0.3)] {
             let _ = app.update(Message::PutPoint { target, at, value });
             let _ = app.update(Message::DragPoint { target, which: points(&app) - 1, at, value: value + 0.1 });
@@ -4830,6 +5039,7 @@ mod plugin_windows_while_playing {
         app.racks.gone_out();
         app.engine.play();
         let began = Instant::now();
+
         while seen.blocks.load(Ordering::Relaxed) < 3 {
             assert!(began.elapsed() < Duration::from_secs(5), "the song never ran through the plugins");
             std::thread::sleep(Duration::from_millis(5));

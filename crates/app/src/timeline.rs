@@ -300,15 +300,18 @@ impl Timeline<'_> {
         let step = loupe_engine::Input::shape_step().as_secs_f64();
         let middle = (top + bottom) / 2.0;
         let reach = (bottom - top) / 2.0 - 2.0;
+
         if reach <= 0.0 {
             return;
         }
         let loudest_so_far = self.taking_shape.iter().fold(0.0f32, |most, level| most.max(*level));
         let boost = if loudest_so_far <= 1e-4 { 1.0 } else { (1.0 / loudest_so_far).clamp(1.0, MOST_WAVE_BOOST) };
         let began = from as f64 / self.rate();
+
         for (index, loudest) in self.taking_shape.iter().enumerate() {
             let at = self.x_of(((began + index as f64 * step) * self.rate()).max(0.0));
             let next = self.x_of(((began + (index + 1) as f64 * step) * self.rate()).max(0.0));
+
             if next < left || at > right {
                 continue;
             }
@@ -409,14 +412,17 @@ pub(crate) fn out_of_sight(project: &Project, track: &Track) -> bool {
     }
     let mut at = track.parent;
     let mut steps = 0;
+
     while let Some(id) = at {
         let Some(parent) = project.tracks.iter().find(|t| t.id == id) else {
             return false;
         };
+
         if parent.collapsed {
             return true;
         }
         steps += 1;
+
         if steps > project.tracks.len() {
             return false;
         }
@@ -436,8 +442,10 @@ impl Timeline<'_> {
             return None;
         }
         let mut top = self.lanes_top() - self.view.scroll_y;
+
         for (i, track) in self.project.tracks.iter().enumerate() {
             let bottom = top + self.height_of(track);
+
             if y >= top && y < bottom {
                 return Some(i);
             }
@@ -460,14 +468,17 @@ impl Timeline<'_> {
         let mut inside = Vec::new();
         let pad = self.palette.clip_padding;
         let crosses = |row_top: f32, tall: f32| row_top + tall - pad >= top && row_top + pad <= bottom;
+
         for (i, track) in self.project.tracks.iter().enumerate() {
             let main_top = self.track_top(i);
             let main_tall = self.clips_height(track);
             let lanes = self.take_lanes(track);
+
             for clip in &track.clips {
                 let in_main = (clip.lane.is_none() || clip.lane_on) && crosses(main_top, main_tall);
                 let in_lane = clip.lane.is_some_and(|take| take < lanes && crosses(self.take_lane_top(i, take), self.take_tall(track)));
                 let touches = self.x_of(clip.start as f64) <= right && self.x_of(clip.end() as f64) >= left;
+
                 if touches && (in_main || in_lane) {
                     inside.push(clip.id);
                 }
@@ -483,6 +494,7 @@ impl Timeline<'_> {
 
     fn slice_cuts(&self, from: Point, to: Point, free: bool) -> Vec<(usize, Frames)> {
         let aims_at_nothing = from == to && self.track_at(from.y).is_none();
+
         if self.project.tracks.is_empty() || aims_at_nothing {
             return Vec::new();
         }
@@ -503,9 +515,11 @@ impl Timeline<'_> {
         let beat_px = 60.0 / self.project.bpm * self.view.zoom;
         let frames_per_beat = 60.0 / self.project.bpm * self.rate();
         let mut beats = 1.0;
+
         while beats * beat_px < MIN_GRID_PX {
             beats *= 2.0;
         }
+
         while beats * beat_px >= MIN_GRID_PX * 2.0 && beats * frames_per_beat >= 2.0 {
             beats /= 2.0;
         }
@@ -522,6 +536,7 @@ impl Timeline<'_> {
 
     fn hidden_buttons(&self, index: usize) -> usize {
         let track = &self.project.tracks[index];
+
         if self.header_height(track) >= ROOMY_HEADER_H {
             return 0;
         }
@@ -529,8 +544,10 @@ impl Timeline<'_> {
         let indent = self.project.depth_of(track.id).min(4) as f32 * INDENT_W;
         let name_left = 16.0 + indent + if has_children { 14.0 } else { 0.0 };
         let mute_x = self.header_right() - 68.0;
+
         for hidden in 0..=3usize {
             let leftmost = mute_x - (4 - hidden) as f32 * (ARM_GAP + ARM_BUTTON);
+
             if leftmost - self.header_left() - name_left - NAME_GAP >= NAME_NARROWEST {
                 return hidden;
             }
@@ -659,9 +676,11 @@ impl Timeline<'_> {
     fn landing_at(&self, y: f32) -> usize {
         let mut nearest = 0;
         let mut gap = f32::MAX;
+
         for index in 0..=self.project.tracks.len() {
             let edge = self.track_top(index);
             let how_far = (edge - y).abs();
+
             if how_far < gap {
                 gap = how_far;
                 nearest = index;
@@ -677,6 +696,7 @@ impl Timeline<'_> {
         let name_left = 16.0 + indent + if has_children { 14.0 } else { 0.0 };
         let top = self.track_top(index);
         let whole_width = self.header_right() - self.header_left() - name_left - NAME_GAP;
+
         if self.header_height(track) >= ROOMY_HEADER_H {
             return (name_left, whole_width, top + 20.0);
         }
@@ -687,6 +707,7 @@ impl Timeline<'_> {
             _ => self.solo_button(index).x,
         };
         let beside = leftmost - self.header_left() - name_left - NAME_GAP;
+
         if beside >= NAME_NARROWEST {
             return (name_left, beside, top + 20.0);
         }
@@ -773,6 +794,7 @@ impl Timeline<'_> {
         let Some(shape) = self.clip_box(clip) else {
             return Vec::new();
         };
+
         if !self.selection.contains(&clip.id)
             || shape.right - shape.left < MIN_CLIP_PX_FOR_HANDLES
             || shape.wave_height() < 20.0
@@ -782,9 +804,11 @@ impl Timeline<'_> {
         let fade_in_end = self.fade_curve_point(clip, &shape, Edge::In, 1.0);
         let fade_out_start = self.fade_curve_point(clip, &shape, Edge::Out, 1.0);
         let mut grips = Vec::with_capacity(5);
+
         if fade_in_end.x - shape.left >= MIN_FADE_PX_FOR_SHAPE_HANDLE {
             grips.push((Grip::ShapeIn, self.fade_curve_point(clip, &shape, Edge::In, 0.5)));
         }
+
         if shape.right - fade_out_start.x >= MIN_FADE_PX_FOR_SHAPE_HANDLE {
             grips.push((Grip::ShapeOut, self.fade_curve_point(clip, &shape, Edge::Out, 0.5)));
         }
@@ -810,8 +834,10 @@ impl Timeline<'_> {
 
     fn draw_take_headers(&self, frame: &mut Frame, size: Size) {
         let p = self.palette;
+
         for (i, track) in self.project.tracks.iter().enumerate() {
             let lanes = self.take_lanes(track);
+
             if lanes == 0 {
                 continue;
             }
@@ -820,8 +846,10 @@ impl Timeline<'_> {
             let depth = self.project.depth_of(track.id).min(4) as f32;
             let indent = COLOUR_EDGE;
             let name_left = indent + (depth + 1.0) * INDENT_W + 6.0;
+
             for take in 0..lanes {
                 let top = self.take_lane_top(i, take) - self.lanes_top();
+
                 if top > size.height || top + tall < 0.0 {
                     continue;
                 }
@@ -862,6 +890,7 @@ impl Timeline<'_> {
         let track = &self.project.tracks[index];
         let lanes = self.take_lanes(track);
         let row = (p.y - self.take_lane_top(index, 0)) / self.take_tall(track);
+
         if lanes == 0 || row < 0.0 || row >= lanes as f32 {
             return None;
         }
@@ -870,10 +899,12 @@ impl Timeline<'_> {
         let Some(clip) = track.clips.iter().rev().find(|clip| clip.lane == Some(take) && at >= clip.start as f64 && at < clip.end() as f64) else {
             return Some(Hit::Lane);
         };
+
         if self.tool == Tool::Comp {
             return Some(Hit::Take(clip, take));
         }
         let (left, right) = (self.x_of(clip.start as f64), self.x_of(clip.end() as f64));
+
         if self.tool != Tool::Pencil || right - left < MIN_CLIP_PX_FOR_EDGES {
             return Some(Hit::Clip(clip));
         }
@@ -888,6 +919,7 @@ impl Timeline<'_> {
 
     fn take_badges(&self, index: usize) -> Vec<(Rectangle, usize)> {
         let track = &self.project.tracks[index];
+
         if self.hidden(track) {
             return Vec::new();
         }
@@ -896,6 +928,7 @@ impl Timeline<'_> {
         // into the next spot. Overlap alone used to file a later spot's takes
         // under the earlier badge, so they looked lost.
         let mut spans: Vec<(usize, Frames, Frames)> = Vec::new();
+
         for clip in track.clips.iter().filter(|clip| clip.lane.is_some() && !clip.is_notes()) {
             let lane = clip.lane.unwrap_or(0);
             match spans.iter_mut().find(|(found, _, _)| *found == lane) {
@@ -909,6 +942,7 @@ impl Timeline<'_> {
         spans.sort_by_key(|(_, start, _)| *start);
         let near = self.project.rate as Frames * 2;
         let mut runs: Vec<(Frames, Frames, Vec<usize>)> = Vec::new();
+
         for (lane, start, end) in spans {
             match runs.last_mut() {
                 Some((first, last, lanes)) if start - *first < near => {
@@ -957,59 +991,76 @@ impl Timeline<'_> {
                     .map_or(Hit::Nothing, |(_, tool)| Hit::Tool(tool)),
             };
         }
+
         if let Some(track) = self.resize_grip_at(p) {
             return Hit::Resize(track);
         }
+
         if !self.in_header(p.x) {
             if let Some(target) = self.lane_edge_at(p) {
                 return Hit::LaneEdge(target);
             }
         }
+
         if self.in_header(p.x) {
             if let Some(i) = self.track_at(p.y) {
                 let track = &self.project.tracks[i];
+
                 if let Some(take) = self.take_row_at(i, p.y) {
                     if self.take_remove_button(i, take).contains(p) {
                         return Hit::RemoveTake(track, take);
                     }
+
                     return Hit::TakeHeader(track, take);
                 }
+
                 if self.mute_button(i).contains(p) {
                     return Hit::Mute(track);
                 }
+
                 if self.solo_button(i).contains(p) {
                     return Hit::Solo(track);
                 }
+
                 if self.pan_knob(i).is_some_and(|knob| knob.contains(p)) {
                     return Hit::Pan(track);
                 }
+
                 if self.shows_arm(i) && self.arm_button(i).contains(p) {
                     return Hit::Arm(track);
                 }
+
                 if self.shows_route(i) && self.route_button(i).contains(p) {
                     return Hit::Route(track);
                 }
+
                 if self.shows_fx(i) && self.fx_button(i).contains(p) {
                     return Hit::Fx(track);
                 }
+
                 if self.remove_button(i).contains(p) {
                     return Hit::Remove(track);
                 }
+
                 if self.collapse_button(i).contains(p) && self.project.tracks.iter().any(|t| t.parent == Some(track.id)) {
                     return Hit::Collapse(track);
                 }
             } else if self.add_button().contains(p) {
                 return Hit::AddTrack;
             }
+
             return Hit::Nothing;
         }
+
         if let Some(i) = self.track_at(p.y) {
             if self.take_badges(i).iter().any(|(badge, _)| badge.contains(p)) {
                 return Hit::Folder(&self.project.tracks[i]);
             }
         }
+
         for clip in self.selection.iter().filter_map(|id| self.project.clip(*id)) {
             let reached = self.grips(clip).into_iter().find(|(_, at)| at.distance(p) <= HANDLE_REACH);
+
             if let Some((grip, _)) = reached {
                 return Hit::Grip(clip, grip);
             }
@@ -1019,12 +1070,15 @@ impl Timeline<'_> {
         };
         let track = &self.project.tracks[i];
         let top = self.track_top(i);
+
         if let Some(found) = self.envelope_at(i, p) {
             return found;
         }
+
         if let Some(found) = self.take_lane_at(i, p) {
             return found;
         }
+
         if p.y < top + self.palette.clip_padding || p.y > top + self.clips_height(track) - self.palette.clip_padding {
             return Hit::Lane;
         }
@@ -1034,9 +1088,11 @@ impl Timeline<'_> {
         };
         let left = self.x_of(clip.start as f64);
         let right = self.x_of(clip.end() as f64);
+
         if self.tool != Tool::Pencil || right - left < MIN_CLIP_PX_FOR_EDGES {
             return Hit::Clip(clip);
         }
+
         if p.x - left <= EDGE_GRIP {
             Hit::Edge(clip, Edge::In)
         } else if right - p.x <= EDGE_GRIP {
@@ -1133,6 +1189,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                 let Some(p) = cursor.position_in(bounds) else {
                     return (Ignored, None);
                 };
+
                 if self.tool == Tool::Pencil && state.modifiers.command() {
                     match self.hit(p) {
                         Hit::Clip(clip) | Hit::Edge(clip, _) | Hit::Grip(clip, _) => {
@@ -1140,23 +1197,28 @@ impl canvas::Program<Message> for Timeline<'_> {
                         }
                         Hit::Lane => {
                             state.drag = Some(Drag::Marquee { from: Point::new(p.x, p.y + self.view.scroll_y), to: p });
+
                             return (Captured, Some(Message::SelectMany(Vec::new())));
                         }
                         _ => {}
                     }
                 }
+
                 if let (Tool::Pencil, Hit::Clip(clip) | Hit::Edge(clip, _)) = (self.tool, self.hit(p)) {
                     let pressed_twice = state.last_press.is_some_and(|(last, at)| last == clip.id && at.elapsed() < DOUBLE_CLICK);
                     state.last_press = (!pressed_twice).then(|| (clip.id, Instant::now()));
+
                     if pressed_twice {
                         return (Captured, Some(Message::OpenClip(clip.id)));
                     }
                 }
+
                 if let (Hit::Nothing, Some(i)) = (self.hit(p), self.track_at(p.y)) {
                     if self.name_box(i).is_some_and(|name| name.contains(p)) {
                         let track = self.project.tracks[i].id;
                         let pressed_twice = state.last_name_press.is_some_and(|(last, at)| last == track && at.elapsed() < DOUBLE_CLICK);
                         state.last_name_press = (!pressed_twice).then(|| (track, Instant::now()));
+
                         if pressed_twice {
                             return (Captured, Some(Message::RenameTrackAt { track, at: Point::new(bounds.x + p.x, bounds.y + p.y) }));
                         }
@@ -1169,6 +1231,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                             Some(which) => which,
                             None => {
                                 state.drag = Some(Drag::Point { target, which: usize::MAX });
+
                                 return (Captured, Some(Message::PutPoint { target, at, value }));
                             }
                         };
@@ -1251,6 +1314,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                     (_, Hit::Pan(track)) => {
                         let again = state.last_pan_press.is_some_and(|(id, at)| id == track.id && at.elapsed() < DOUBLE_CLICK);
                         state.last_pan_press = Some((track.id, Instant::now()));
+
                         if again {
                             Some(Message::TrackPan(track.id, 0.0))
                         } else {
@@ -1304,15 +1368,18 @@ impl canvas::Program<Message> for Timeline<'_> {
                         Some(Hit::Envelope(target, Some(which), ..)) => Some((target, which)),
                         _ => None,
                     };
+
                     if pointing != state.pointing {
                         state.pointing = pointing;
                         return (Ignored, Some(Message::Refresh));
                     }
                     let over = anywhere.filter(|_| inside).and_then(|p| self.tool_at(p));
+
                     if let Some(words) = hint_now(self.hinting, over, inside) {
                         return (Ignored, Some(Message::Hint(words)));
                     }
                     let aiming = self.tool == Tool::Razor && inside;
+
                     return (Ignored, aiming.then_some(Message::Refresh));
                 };
                 match drag {
@@ -1327,9 +1394,11 @@ impl canvas::Program<Message> for Timeline<'_> {
                             return (Captured, None);
                         };
                         let value = self.value_at_y(shape, top, p.y);
+
                         if *which == usize::MAX {
                             *which = shape.points.iter().position(|point| point.at == at).unwrap_or(usize::MAX);
                         }
+
                         if *which == usize::MAX {
                             return (Captured, None);
                         }
@@ -1487,6 +1556,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                         let (Hit::Clip(clip) | Hit::Grip(clip, _) | Hit::Take(clip, _)) = self.hit(p) else {
                             return (Captured, None);
                         };
+
                         if touched.contains(&clip.id) {
                             return (Captured, None);
                         }
@@ -1570,6 +1640,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                     mouse::ScrollDelta::Lines { x, y } => (-x * 60.0, -y * 46.0, 1.2f64.powf(y as f64)),
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y, (y as f64 * 0.005).exp()),
                 };
+
                 if state.modifiers.command() && p.x < self.lanes_left() && !self.project.tracks.is_empty() {
                     return (Captured, Some(Message::ScaleTrackHeights(zoom as f32)));
                 }
@@ -1581,6 +1652,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                 } else {
                     self.scrolled(dx, dy, bounds)
                 };
+
                 if let Some(Drag::Marquee { from, .. }) = &state.drag {
                     return (Captured, Some(self.marquee_select(*from, p, view)));
                 }
@@ -1618,8 +1690,10 @@ impl canvas::Program<Message> for Timeline<'_> {
             });
 
             frame.fill_rectangle(Point::new(self.header_left(), 0.0), Size::new(p.header_width, self.lanes_top()), p.panel);
+
             for (i, tool) in Tool::ALL.into_iter().enumerate() {
                 let button = self.tool_button(i);
+
                 if tool == self.tool {
                     let chosen = Path::new(|b| b.rounded_rectangle(button.position(), button.size(), p.corner.into()));
                     frame.fill(&chosen, p.hover);
@@ -1642,10 +1716,12 @@ impl canvas::Program<Message> for Timeline<'_> {
         });
 
         let mut overlay = Frame::new(renderer, bounds.size());
+
         if let Some((from, to)) = self.loop_range {
             let marked = if self.punch { p.danger } else { p.accent };
             let left = self.x_of(from as f64).max(self.lanes_left());
             let right = self.x_of(to as f64).min(self.lanes_right());
+
             if right > left {
                 let width = right - left;
                 overlay.fill_rectangle(
@@ -1658,6 +1734,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                     Size::new(width, bounds.height - self.lanes_top()),
                     theme::alpha(marked, 0.05),
                 );
+
                 for x in [left, right] {
                     overlay.fill_rectangle(
                         Point::new(x.round() - 0.5, self.lanes_top()),
@@ -1667,6 +1744,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                 }
             }
         }
+
         if let Some(Drag::Marquee { from, to }) = &state.drag {
             let from = &Point::new(from.x, from.y - self.view.scroll_y);
             let corner = Point::new(from.x.min(to.x).max(self.lanes_left()), from.y.min(to.y).max(self.lanes_top()));
@@ -1684,6 +1762,7 @@ impl canvas::Program<Message> for Timeline<'_> {
             (None, Tool::Razor, Some(at)) if self.in_lanes(at.x) && at.y >= self.lanes_top() => Some((at, at)),
             _ => None,
         };
+
         if let Some((from, to)) = slicing {
             let rows = self.slice_cuts(from, to, free);
             let (from, to) = self.slice_line(from, to, free);
@@ -1696,6 +1775,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                 }
                 None => (from, to),
             };
+
             if !rows.is_empty() && self.in_lanes(start.x) && start.x == end.x {
                 let upright = Size::new(1.0, (end.y - start.y).abs());
                 overlay.fill_rectangle(Point::new(start.x.round() - 0.5, start.y.min(end.y)), upright, p.accent);
@@ -1703,27 +1783,34 @@ impl canvas::Program<Message> for Timeline<'_> {
                 overlay.stroke(&Path::line(start, end), Stroke::default().with_color(p.accent).with_width(1.0));
             }
         }
+
         if let Some(Drag::Comp { from, to, band: (top, height), .. }) = &state.drag {
             let left = self.x_of(*from.min(to) as f64).max(self.lanes_left());
             let right = self.x_of(*from.max(to) as f64).min(self.lanes_right());
+
             if right > left {
                 overlay.fill_rectangle(Point::new(left, *top), Size::new(right - left, *height), theme::alpha(p.accent, 0.22));
                 overlay.stroke(&Path::rectangle(Point::new(left, *top), Size::new(right - left, *height)), Stroke::default().with_color(p.accent).with_width(1.0));
             }
         }
+
         if let Some(Drag::Reorder { at: Some(landing), .. }) = &state.drag {
             let y = self.track_top(*landing).max(self.lanes_top());
+
             if y <= bounds.height {
                 overlay.fill_rectangle(Point::new(self.header_left(), y - LANDING_LINE / 2.0), Size::new(p.header_width, LANDING_LINE), p.accent);
                 overlay.fill(&Path::circle(Point::new(self.header_left() + LANDING_DOT, y), LANDING_DOT), p.accent);
             }
         }
+
         if let Some(from) = self.recording_from {
             let left = self.x_of(from as f64).max(self.lanes_left());
             let right = self.x_of(self.playhead as f64).min(self.lanes_right());
+
             for (i, track) in self.project.tracks.iter().enumerate() {
                 let top = self.track_top(i).max(self.lanes_top());
                 let bottom = (self.track_top(i) + self.height_of(track)).min(bounds.height);
+
                 if self.armed.contains(&track.id) && right > left && bottom > top {
                     let taken = Size::new(right - left, bottom - top);
                     overlay.fill_rectangle(Point::new(left, top), taken, theme::alpha(p.danger, 0.3));
@@ -1732,8 +1819,10 @@ impl canvas::Program<Message> for Timeline<'_> {
                 }
             }
         }
+
         for (i, track) in self.project.tracks.iter().enumerate() {
             let bar = self.meter_bar(i);
+
             if !self.armed.contains(&track.id) || bar.y < self.lanes_top() || bar.y > bounds.height {
                 continue;
             }
@@ -1745,15 +1834,18 @@ impl canvas::Program<Message> for Timeline<'_> {
             let clipping = level >= 1.0;
             overlay.fill_rectangle(bar.position(), bar.size(), theme::mix(p.panel, p.background, 0.6));
             let zones = [(METER_FLOOR_DB, p.meter_low), (METER_MID_DB, p.meter_mid), (METER_HIGH_DB, p.meter_high)];
+
             for (i, (from_db, colour)) in zones.iter().enumerate() {
                 let from = along(*from_db);
                 let to = zones.get(i + 1).map_or(bar.width, |(next, _)| along(*next)).min(filled);
+
                 if to > from {
                     let colour = if clipping { p.danger } else { *colour };
                     overlay.fill_rectangle(Point::new(bar.x + from, bar.y), Size::new(to - from, bar.height), colour);
                 }
             }
             let hold_db = 20.0 * reading.hold.max(1e-6).log10();
+
             if hold_db > METER_FLOOR_DB {
                 let colour = crate::metering::hold_colour(p, reading.hold, hold_db, zones);
                 let at = (bar.x + along(hold_db) - HOLD_LINE / 2.0).clamp(bar.x, bar.x + bar.width - HOLD_LINE);
@@ -1761,6 +1853,7 @@ impl canvas::Program<Message> for Timeline<'_> {
             }
         }
         let x = self.x_of(self.playhead as f64).round();
+
         if self.in_lanes(x) {
             let top = p.scrollbar_height;
             let line = Size::new(p.playhead_width, bounds.height - top);
@@ -1782,11 +1875,13 @@ impl canvas::Program<Message> for Timeline<'_> {
                 PlayheadCap::None => {}
             }
         }
+
         if let Some(Drag::Grip { clip, grip: Grip::Gain, .. }) = &state.drag {
             let handle = self
                 .project
                 .clip(*clip)
                 .and_then(|clip| self.grips(clip).into_iter().find(|(grip, _)| *grip == Grip::Gain).map(|(_, at)| (clip, at)));
+
             if let Some((clip, at)) = handle {
                 let db = 20.0 * clip.gain.max(1e-6).log10();
                 let label = Size::new(64.0, 20.0);
@@ -1812,6 +1907,7 @@ impl canvas::Program<Message> for Timeline<'_> {
                 });
             }
         }
+
         if let Some((target, at, value, spot)) = self.point_tip(state) {
             self.draw_point_tip(&mut overlay, target, at, value, spot);
         }
@@ -1867,9 +1963,11 @@ impl Timeline<'_> {
         let beat = 60.0 / self.project.bpm;
         let step = self.grid_beats();
         let first = (self.view.scroll / (step * beat)).floor() as i64;
+
         for k in first.. {
             let beats = k as f64 * step;
             let x = ((beats * beat - self.view.scroll) * self.view.zoom) as f32;
+
             if x > size.width {
                 break;
             }
@@ -1890,6 +1988,7 @@ impl Timeline<'_> {
         if self.project.tracks.is_empty() && self.opening {
             return;
         }
+
         if self.project.tracks.is_empty() {
             frame.fill_text(Text {
                 content: "Import audio to begin".into(),
@@ -1901,15 +2000,18 @@ impl Timeline<'_> {
                 vertical_alignment: alignment::Vertical::Center,
                 ..Text::default()
             });
+
             return;
         }
 
         for (i, track) in self.project.tracks.iter().enumerate() {
             let top = self.track_top(i) - self.lanes_top();
             let height = self.height_of(track);
+
             if height <= 0.0 {
                 continue;
             }
+
             if top > size.height || top + height < 0.0 {
                 continue;
             }
@@ -1917,15 +2019,18 @@ impl Timeline<'_> {
             let track_colour = if track.muted { p.text_faint } else { self.colour_of(i) };
             let clips_height = self.clips_height(track);
             let badges = self.take_badges(i);
+
             for clip in track.clips.iter().filter(|clip| clip.lane.is_none() || clip.lane_on) {
                 let colour = if clip.is_silent() { p.text_faint } else { track_colour };
                 self.draw_clip(frame, size, clip, top, clips_height, colour, &badges);
             }
             self.draw_take_lanes(frame, size, track, top + clips_height, track_colour);
+
             for (badge, count) in badges {
                 self.draw_badge(frame, badge, count, track.takes_open, track_colour);
             }
             let mut lane_top = top + self.envelopes_top(track);
+
             for shape in self.lanes_of(track) {
                 self.draw_envelope(frame, size, shape, lane_top);
                 lane_top += self.lane_tall(shape.target);
@@ -1936,8 +2041,10 @@ impl Timeline<'_> {
     fn envelope_at(&self, index: usize, p: Point) -> Option<Hit<'_>> {
         let track = &self.project.tracks[index];
         let mut top = self.track_top(index) + self.envelopes_top(track);
+
         for shape in self.lanes_of(track) {
             let tall = self.lane_tall(shape.target);
+
             if p.y >= top && p.y < top + tall {
                 let value = self.value_at_y(shape, top, p.y);
                 let offset = self.lane_offset(shape.target);
@@ -1946,6 +2053,7 @@ impl Timeline<'_> {
                     let seen = Point::new(self.x_of((point.at + offset) as f64), self.y_of_value(shape, top, point.value));
                     seen.distance(p) <= HANDLE_REACH
                 });
+
                 return Some(Hit::Envelope(shape.target, near, at, value));
             }
             top += tall;
@@ -1956,6 +2064,7 @@ impl Timeline<'_> {
     fn lane_top_of(&self, target: loupe_engine::Target) -> Option<f32> {
         for (i, track) in self.project.tracks.iter().enumerate() {
             let mut top = self.track_top(i) + self.envelopes_top(track);
+
             for shape in self.lanes_of(track) {
                 if shape.target == target {
                     return Some(top);
@@ -2010,6 +2119,7 @@ impl Timeline<'_> {
 
     fn draw_point_tip(&self, overlay: &mut Frame, target: loupe_engine::Target, at: Frames, value: f32, spot: Point) {
         let p = self.palette;
+
         if spot.x < self.lanes_left() || spot.x > self.lanes_right() {
             return;
         }
@@ -2020,10 +2130,12 @@ impl Timeline<'_> {
         let tall = 24.0;
         let lane_top = self.lane_top_of(target).unwrap_or(spot.y);
         let mut left = spot.x + 12.0;
+
         if left + wide > self.lanes_right() {
             left = spot.x - 12.0 - wide;
         }
         let mut top = spot.y - tall - 8.0;
+
         if top < lane_top.max(self.lanes_top()) {
             top = spot.y + 10.0;
         }
@@ -2044,8 +2156,10 @@ impl Timeline<'_> {
     fn lane_edge_at(&self, p: Point) -> Option<loupe_engine::Target> {
         for (i, track) in self.project.tracks.iter().enumerate() {
             let mut top = self.track_top(i) + self.envelopes_top(track);
+
             for shape in self.lanes_of(track) {
                 top += self.lane_tall(shape.target);
+
                 if (p.y - top).abs() <= LANE_EDGE_REACH {
                     return Some(shape.target);
                 }
@@ -2072,10 +2186,12 @@ impl Timeline<'_> {
         let mut line = iced::widget::canvas::path::Builder::new();
         let mut started = false;
         let mut step = 0.0f32;
+
         while step <= size.width {
             let at = self.frames_at(step + self.lanes_left()).max(0.0) as Frames;
             let value = shape.value_at(at.saturating_sub(offset)).unwrap_or(shape.lowest);
             let at = Point::new(step, y_of(value));
+
             if started {
                 line.line_to(at);
             } else {
@@ -2084,11 +2200,14 @@ impl Timeline<'_> {
             }
             step += 2.0;
         }
+
         if started {
             frame.stroke(&line.build(), Stroke::default().with_color(p.accent).with_width(1.6));
         }
+
         for point in &shape.points {
             let at = Point::new(x_of(point.at), y_of(point.value));
+
             if at.x < -6.0 || at.x > size.width + 6.0 {
                 continue;
             }
@@ -2109,6 +2228,7 @@ impl Timeline<'_> {
         let p = self.palette;
         let left = self.x_of(clip.start as f64) - self.lanes_left();
         let right = self.x_of(clip.end() as f64) - self.lanes_left();
+
         if right < 0.0 || left > size.width {
             return;
         }
@@ -2122,6 +2242,7 @@ impl Timeline<'_> {
             b.rounded_rectangle(Point::new(shown_left, top), Size::new(shown_width, height), p.clip_corner.into());
         });
         let tint = if selected { 0.26 } else { 0.16 };
+
         for (drop, strength) in [(1.0, 0.55), (2.5, 0.25)] {
             let shadow = Path::new(|b| {
                 b.rounded_rectangle(Point::new(shown_left, top + drop), Size::new(shown_width, height), p.clip_corner.into());
@@ -2141,6 +2262,7 @@ impl Timeline<'_> {
 
         let wave_top = top + self.palette.clip_title_height + 2.0;
         let wave_height = height - self.palette.clip_title_height - 5.0;
+
         if wave_height > 4.0 {
             match &clip.notes {
                 Some(notes) => self.draw_notes(frame, clip, notes, left, shown_left.max(0.0), shown_right.min(size.width), wave_top, wave_height, colour),
@@ -2158,6 +2280,7 @@ impl Timeline<'_> {
             Stroke::default().with_color(theme::mix(p.background, colour, 0.5)).with_width(1.0)
         };
         frame.stroke(&body, outline);
+
         if self.clip_box(clip).is_some_and(|shape| (shape.top - self.lanes_top() - top).abs() < 0.5) {
             self.draw_fades_and_grips(frame, clip, colour);
         }
@@ -2182,6 +2305,7 @@ impl Timeline<'_> {
             (true, 0) => String::new(),
             (true, most) => shorten(&title, most),
         };
+
         if let Some(visible) = title_on_canvas.intersection(&lanes_on_canvas) {
             frame.with_clip(visible, |name_region| {
                 name_region.fill_text(Text {
@@ -2203,13 +2327,16 @@ impl Timeline<'_> {
     fn draw_take_lanes(&self, frame: &mut Frame, size: Size, track: &Track, lanes_top: f32, track_colour: Color) {
         let p = self.palette;
         let tall = self.take_tall(track);
+
         for take in 0..self.take_lanes(track) {
             let top = lanes_top + take as f32 * tall;
+
             if top > size.height || top + tall < 0.0 {
                 continue;
             }
             frame.fill_rectangle(Point::new(0.0, top), Size::new(size.width, tall), theme::mix(p.background, p.panel, 0.5));
             frame.fill_rectangle(Point::new(0.0, top + tall - 1.0), Size::new(size.width, 1.0), p.line);
+
             for clip in track.clips.iter().filter(|clip| clip.lane == Some(take) && !clip.is_notes()) {
                 let colour = match (clip.muted, clip.lane_on) {
                     (true, _) => p.text_faint,
@@ -2266,6 +2393,7 @@ impl Timeline<'_> {
         colour: Color,
     ) {
         let seen = to_x - from_x;
+
         if !room_for_gain_line(seen, wave_height) {
             return;
         }
@@ -2275,6 +2403,7 @@ impl Timeline<'_> {
         let y = gain_y(db, wave_top, wave_height);
         let ink = theme::mix(colour, p.text, if pushed { 0.8 } else { 0.3 });
         frame.fill_rectangle(Point::new(from_x, y.round()), Size::new(seen, 1.0), ink);
+
         if !pushed || !room_for_gain_figure(seen, wave_height, db) {
             return;
         }
@@ -2320,11 +2449,13 @@ impl Timeline<'_> {
         let span = row_h * rows;
         let first_y = top + (height - span) / 2.0;
         let px_per_frame = (self.view.zoom / self.rate()) as f32;
+
         for note in shown {
             let start = note.start.max(clip.offset) - clip.offset;
             let end = note.end().min(clip.offset + clip.len) - clip.offset;
             let x0 = (clip_left + start as f32 * px_per_frame).max(from_x);
             let x1 = (clip_left + end as f32 * px_per_frame).min(to_x);
+
             if x1 <= x0 {
                 continue;
             }
@@ -2368,32 +2499,38 @@ impl Timeline<'_> {
                 )
             };
             let last = last.min(samples.len().saturating_sub(1));
+
             if samples.is_empty() || first > last {
                 return;
             }
             let line = Path::new(|b| {
                 b.move_to(point(first));
+
                 for i in first + 1..=last {
                     b.line_to(point(i));
                 }
             });
             frame.stroke(&line, Stroke::default().with_color(colour).with_width(1.5));
+
             if frames_per_px < 0.2 {
                 for i in first..=last {
                     let p = point(i);
                     frame.fill_rectangle(Point::new(p.x - 2.0, p.y - 2.0), Size::new(4.0, 4.0), colour);
                 }
             }
+
             return;
         }
 
         let columns = (to_x - from_x).ceil() as usize;
         let mut highs = Vec::with_capacity(columns);
         let mut lows = Vec::with_capacity(columns);
+
         for c in 0..columns {
             let x = from_x + c as f32;
             let a = source_at(x).max(offset as f64);
             let b = (a + frames_per_px).min(source_end);
+
             if b <= a {
                 break;
             }
@@ -2406,14 +2543,17 @@ impl Timeline<'_> {
             highs.push(Point::new(x, hi - thin));
             lows.push(Point::new(x, lo + thin));
         }
+
         if highs.len() < 2 {
             return;
         }
         let shape = Path::new(|b| {
             b.move_to(highs[0]);
+
             for p in &highs[1..] {
                 b.line_to(*p);
             }
+
             for p in lows.iter().rev() {
                 b.line_to(*p);
             }
@@ -2429,6 +2569,7 @@ impl Timeline<'_> {
         };
         let in_lanes = |at: Point| Point::new(at.x - self.lanes_left(), at.y - self.lanes_top());
         let curve_colour = theme::mix(colour, p.text, 0.55);
+
         for (edge, fade) in [(Edge::In, clip.fade_in), (Edge::Out, clip.fade_out)] {
             if fade.len == 0 || shape.wave_height() < 8.0 {
                 continue;
@@ -2436,6 +2577,7 @@ impl Timeline<'_> {
             let steps = 24;
             let curve = Path::new(|b| {
                 b.move_to(in_lanes(self.fade_curve_point(clip, &shape, edge, 0.0)));
+
                 for step in 1..=steps {
                     b.line_to(in_lanes(self.fade_curve_point(clip, &shape, edge, step as f32 / steps as f32)));
                 }
@@ -2444,11 +2586,13 @@ impl Timeline<'_> {
         }
         let selected_body = theme::mix(p.background, colour, 0.26);
         let on_screen = |at: &Point| at.x >= self.lanes_left() - HANDLE_REACH && at.x <= self.lanes_right() + HANDLE_REACH;
+
         for (grip, at) in self.grips(clip).into_iter().filter(|(_, at)| on_screen(at)) {
             let at = in_lanes(at);
             match grip {
                 Grip::FadeIn | Grip::FadeOut => {
                     let (inward, fade) = if grip == Grip::FadeIn { (1.0, clip.fade_in) } else { (-1.0, clip.fade_out) };
+
                     if fade.len > 0 {
                         frame.fill_rectangle(
                             Point::new(at.x - 0.5, at.y),
@@ -2485,8 +2629,10 @@ impl Timeline<'_> {
         let per_second = size.width as f64 / span;
         let rows = self.project.tracks.len().max(1) as f32;
         let row_step = ((size.height - 8.0) / rows).min(3.0);
+
         for (i, track) in self.project.tracks.iter().enumerate() {
             let y = 4.0 + i as f32 * row_step;
+
             for clip in &track.clips {
                 let from = (clip.start as f64 / self.rate() * per_second) as f32;
                 let to = (clip.end() as f64 / self.rate() * per_second) as f32;
@@ -2512,13 +2658,16 @@ impl Timeline<'_> {
         let bar = 4.0 * 60.0 / self.project.bpm;
         let bar_px = bar * self.view.zoom;
         let mut every = 1.0;
+
         while bar_px * every < 64.0 {
             every *= 2.0;
         }
         let first = (self.view.scroll / (bar * every)).floor() as i64;
+
         for k in first.. {
             let bars = k as f64 * every;
             let x = ((bars * bar - self.view.scroll) * self.view.zoom) as f32;
+
             if x > size.width {
                 break;
             }
@@ -2534,13 +2683,17 @@ impl Timeline<'_> {
             });
         }
         let beat = bar / 4.0;
+
         if beat * self.view.zoom >= MIN_GRID_PX {
             let first = (self.view.scroll / beat).floor() as i64;
+
             for k in first.. {
                 let x = ((k as f64 * beat - self.view.scroll) * self.view.zoom) as f32;
+
                 if x > size.width {
                     break;
                 }
+
                 if k % 4 != 0 {
                     frame.fill_rectangle(
                         Point::new(x.round(), size.height - 5.0),
@@ -2556,12 +2709,15 @@ impl Timeline<'_> {
         let p = self.palette;
         let small_corner = (p.corner - 1.0).max(0.0);
         frame.fill_rectangle(Point::ORIGIN, size, p.panel);
+
         for (i, track) in self.project.tracks.iter().enumerate() {
             let top = self.track_top(i) - self.lanes_top();
             let height = self.height_of(track);
+
             if height <= 0.0 {
                 continue;
             }
+
             if top > size.height || top + height < 0.0 {
                 continue;
             }
@@ -2572,6 +2728,7 @@ impl Timeline<'_> {
                 theme::mix(p.panel, self.colour_of(i), tint),
             );
             frame.fill_rectangle(Point::new(0.0, top), Size::new(size.width, height - 1.0), sheen_fill(p, top, height - 1.0));
+
             if self.chosen_tracks.contains(&track.id) {
                 frame.fill_rectangle(Point::new(0.0, top), Size::new(size.width, height - 1.0), theme::alpha(p.accent, 0.14));
                 frame.fill_rectangle(Point::new(0.0, top), Size::new(CHOSEN_EDGE, height - 1.0), p.accent);
@@ -2584,6 +2741,7 @@ impl Timeline<'_> {
                 Size::new(COLOUR_EDGE, height - 1.0),
                 theme::alpha(self.colour_of(i), 0.7),
             );
+
             if self.project.tracks.iter().any(|t| t.parent == Some(track.id)) {
                 frame.fill_text(Text {
                     content: icons::glyph(if track.collapsed { "chevron-right" } else { "chevron-down" }).to_string(),
@@ -2596,6 +2754,7 @@ impl Timeline<'_> {
                 });
             }
             let (name_left, room_for_name, name_top) = self.name_spot(i);
+
             if room_for_name >= NAME_NARROWEST && name_top + NAME_LINE / 2.0 - self.lanes_top() <= top + height {
                 frame.fill_text(Text {
                     content: shorten(&track.name, (room_for_name / NAME_LETTER) as usize),
@@ -2665,6 +2824,7 @@ impl Timeline<'_> {
                 };
                 frame.fill(&Path::circle(centre, radius - 3.0), p.raised);
                 frame.stroke(&arc(top - 0.75 * std::f32::consts::PI, top + 0.75 * std::f32::consts::PI), Stroke::default().with_color(p.hover).with_width(2.0));
+
                 if track.pan != 0.0 {
                     frame.stroke(&arc(top, angle), Stroke::default().with_color(p.accent).with_width(2.0));
                 }
@@ -2687,12 +2847,14 @@ impl Timeline<'_> {
                     Size::new(ARM_DOT_RADIUS * 2.0, ARM_DOT_RADIUS * 2.0),
                 ),
             };
+
             if armed {
                 frame.fill(&dot, p.danger);
             } else {
                 frame.stroke(&dot, Stroke::default().with_color(p.text_dim).with_width(1.5));
             }
             }
+
             if self.shows_route(i) {
 
             let route = self.route_button(i);
@@ -2795,6 +2957,7 @@ fn gain_figure_width(db: f32) -> f32 {
 fn gain_figure_y(line: f32, top: f32, height: f32) -> f32 {
     let half = GAIN_PLATE_HEIGHT / 2.0;
     let above = line - GAIN_FIGURE_LIFT;
+
     if above - half >= top {
         above
     } else {
@@ -2928,6 +3091,7 @@ mod gain {
     #[test]
     fn a_thin_band_still_holds_the_line() {
         let thin = MIN_WAVE_PX_FOR_GAIN_LINE;
+
         for db in [MIN_GAIN_DB, -6.0, 0.0, MAX_GAIN_DB] {
             let at = gain_y(db, WAVE_TOP, thin);
             assert!(at >= WAVE_TOP && at + 1.0 <= WAVE_TOP + thin, "{db} dB left the thin band");
@@ -2988,6 +3152,7 @@ mod gain {
 impl crate::App {
     pub(crate) fn dropped_onto(&self, in_window: iced::Point) -> Option<(TrackId, Frames)> {
         let canvas = self.canvas_at.get();
+
         if canvas.width <= 0.0 || canvas.height <= 0.0 {
             return None;
         }
@@ -2997,10 +3162,12 @@ impl crate::App {
             Side::Left => (self.palette.header_width, canvas.width),
             Side::Right => (0.0, (canvas.width - self.palette.header_width).max(0.0)),
         };
+
         if at.y < top || at.y >= canvas.height || at.x < left || at.x >= right {
             return None;
         }
         let mut y = top - self.view.scroll_y;
+
         for track in &self.project.tracks {
             if out_of_sight(&self.project, track) {
                 continue;
@@ -3014,9 +3181,11 @@ impl crate::App {
                 .sum::<f32>();
             let main = self.heights.get(&track.id).copied().unwrap_or(self.palette.track_height);
             let tall = main + open_take_lanes(track) as f32 * main + lanes;
+
             if at.y >= y && at.y < y + tall {
                 let seconds = (at.x - left) as f64 / self.view.zoom + self.view.scroll;
                 let start = (seconds * self.project.rate as f64).max(0.0) as Frames;
+
                 return Some((track.id, start));
             }
             y += tall;
@@ -3278,6 +3447,7 @@ mod take_folders {
         let timeline = timeline_of(&app);
         let track = app.project.track(vox).unwrap();
         assert_eq!(timeline.height_of(track), TALL + PASSES as f32 * TALL);
+
         for take in [0, 6, PASSES - 1] {
             let y = TOP + TALL + take as f32 * TALL + TALL / 2.0;
             assert!(matches!(timeline.hit(Point::new(LEFT + 100.0, y)), Hit::Take(_, found) if found == take), "lane {take} did not answer as take {take}");
@@ -3411,9 +3581,11 @@ mod take_folders {
             app.project.apply(Command::SetClipLane { clip, lane: Some(lane), on: lane == 0 }).unwrap();
             lane += 1;
         };
+
         for _ in 0..3 {
             add(&mut app, 0, 25);
         }
+
         for _ in 0..4 {
             add(&mut app, 15 * rate, 8);
         }
@@ -3469,6 +3641,7 @@ mod take_folders {
         let picked = timeline.clips_between(Point::new(LEFT + 50.0, y - 4.0), Point::new(LEFT + 150.0, y + 4.0));
         assert!(!picked.is_empty(), "the box picked nothing");
         let track = app.project.track(vox).unwrap();
+
         for id in &picked {
             let clip = track.clips.iter().find(|clip| clip.id == *id).expect("a clip from another track was picked");
             assert_eq!(clip.lane, Some(lane_number), "a box over take {} picked a clip from lane {:?}", lane_number + 1, clip.lane);
@@ -3520,6 +3693,7 @@ const MOST_WAVE_BOOST: f32 = 8.0;
 fn wave_boost(clip: &Clip) -> f32 {
     let (lo, hi) = clip.peak(clip.offset as usize, (clip.offset + clip.len) as usize);
     let loudest = lo.abs().max(hi.abs());
+
     if loudest <= 1e-4 {
         return 1.0;
     }

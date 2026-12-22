@@ -40,6 +40,7 @@ pub enum Level {
 pub fn db_from_typed(typed: &str) -> Option<f32> {
     let typed = typed.trim().to_lowercase();
     let number = typed.trim_end_matches("db").trim();
+
     if number == "-inf" {
         return Some(SILENT_DB);
     }
@@ -129,6 +130,7 @@ impl App {
 
     pub(crate) fn level_readout(&self, level: Level, gain: f32) -> Element<'_, Message> {
         let palette = self.palette;
+
         if self.editing_level == Some(level) {
             return text_input("", &self.entry)
                 .id(LEVEL_ENTRY_ID)
@@ -354,6 +356,7 @@ impl App {
                 let mut look = palette.channel();
                 let tint = if muted { crate::timeline::MUTED_HEADER_TINT } else { crate::timeline::HEADER_TINT };
                 look.background = Some(palette.sheen(crate::theme::mix(palette.panel, colour, tint)));
+
                 if lifted {
                     look.border = look.border.color(palette.accent).width(2.0);
                 }
@@ -370,12 +373,14 @@ impl App {
             let dragging = self.mixer_drag;
             let landing = self.mixer_over;
             let mut laid = iced::widget::row![].spacing(10);
+
             for (index, strip) in strips.enumerate() {
                 if dragging.is_some() && landing == Some(index) {
                     laid = laid.push(self.landing_mark());
                 }
                 laid = laid.push(strip);
             }
+
             if dragging.is_some() && landing == Some(self.project.tracks.len()) {
                 laid = laid.push(self.landing_mark());
             }
@@ -486,25 +491,30 @@ impl canvas::Program<Message> for Meter {
         let up = |db: f32| ((db - FLOOR_DB) / (LOUDEST_DB - FLOOR_DB)).clamp(0.0, 1.0) * travel;
         let filled = up(db);
         let zones = [(FLOOR_DB, p.meter_low), (MID_DB, p.meter_mid), (HIGH_DB, p.meter_high)];
+
         for (i, (from_db, colour)) in zones.iter().enumerate() {
             let from = up(*from_db);
             let to = zones.get(i + 1).map_or(travel, |(next, _)| up(*next)).min(filled);
+
             if to > from {
                 let colour = if self.level.shown >= 1.0 { p.danger } else { *colour };
                 frame.fill_rectangle(iced::Point::new(x, h - inset - to), iced::Size::new(w, to - from), colour);
             }
         }
         let hold_db = 20.0 * self.level.hold.max(1e-6).log10();
+
         if hold_db > FLOOR_DB {
             let colour = crate::metering::hold_colour(&p, self.level.hold, hold_db, [(FLOOR_DB, p.meter_low), (MID_DB, p.meter_mid), (HIGH_DB, p.meter_high)]);
             frame.fill_rectangle(iced::Point::new(x, (h - inset - up(hold_db) - HOLD_LINE / 2.0).max(0.0)), iced::Size::new(w, HOLD_LINE), colour);
         }
         let mut labelled: Vec<f32> = Vec::new();
+
         for mark in SCALE_MARKS {
             let y = (h - inset - up(mark)).round();
             let named = labelled.iter().all(|other| (other - y).abs() >= 11.0);
             frame.fill_rectangle(iced::Point::new(x, y), iced::Size::new(w, 1.0), crate::theme::alpha(p.background, 0.7));
             frame.fill_rectangle(iced::Point::new(SCALE_W - 3.0, y), iced::Size::new(3.0, 1.0), p.text_dim);
+
             if !named {
                 continue;
             }
@@ -538,6 +548,7 @@ mod tests {
 
     fn a_song_with_tracks(how_many: usize) -> App {
         let mut app = App::bare();
+
         for which in 0..how_many {
             app.project.apply(Command::AddTrack { name: format!("Track {which}") }).unwrap();
         }
