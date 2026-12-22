@@ -326,6 +326,7 @@ pub fn next_line(from: &mut BufReader<impl Read>) -> Option<String> {
 
 const BYTES_A_FRAME: usize = 8;
 const FRAMES_A_TRIP: usize = 2_048;
+const MOST_FRAMES_A_BLOCK: usize = 1 << 20;
 
 pub fn write_block(out: &mut impl Write, audio: &[[f32; 2]]) -> std::io::Result<()> {
     let frames = audio.len() as u32;
@@ -355,6 +356,9 @@ fn read_frames(from: &mut impl Read, audio: &mut Vec<[f32; 2]>) -> std::io::Resu
     let mut count = [0u8; 4];
     from.read_exact(&mut count)?;
     let frames = u32::from_le_bytes(count) as usize;
+    if frames > MOST_FRAMES_A_BLOCK {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "that block of audio was too long to be real"));
+    }
     audio.clear();
     audio.reserve(frames);
     let mut bytes = [0u8; FRAMES_A_TRIP * BYTES_A_FRAME];
@@ -476,6 +480,23 @@ mod tests {
         write_block(&mut written, &audio).unwrap();
         assert!(written.writes <= 2 + audio.len() / FRAMES_A_TRIP, "it took {} writes", written.writes);
         assert_eq!(written.bytes.len(), 5 + audio.len() * BYTES_A_FRAME);
+    }
+
+    #[test]
+    fn a_block_claiming_more_audio_than_any_song_sends_is_refused() {
+        let mut claimed = b"B".to_vec();
+        claimed.extend_from_slice(&u32::MAX.to_le_bytes());
+        let mut back = Vec::new();
+        let refused = read_block(&mut &claimed[..], &mut back).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidData);
+        assert!(back.capacity() <= MOST_FRAMES_A_BLOCK, "room for {} frames was set aside", back.capacity());
+        let mut printed = BufReader::new(&b"Build 1.0 of some plugin\n"[..]);
+        assert!(read_block_or_line(&mut printed, &mut back).is_err(), "a plugin's own printing was taken for audio");
+        let longest = vec![[0.5f32, -0.5]; MOST_FRAMES_A_BLOCK];
+        let mut written = Vec::new();
+        write_block(&mut written, &longest).unwrap();
+        read_block(&mut &written[..], &mut back).unwrap();
+        assert_eq!(back.len(), MOST_FRAMES_A_BLOCK);
     }
 
     #[test]
