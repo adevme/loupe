@@ -264,6 +264,7 @@ impl Effect {
                 if run(self.plugin, &data) == CLAP_PROCESS_ERROR {
                     return;
                 }
+                self.waiting.clear();
             }
         }
         for (i, frame) in audio.iter_mut().take(frames).enumerate() {
@@ -478,5 +479,87 @@ impl Drop for Effect {
             }
         }
         let _ = &self.host;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap_sys::events::clap_event_param_value;
+    use clap_sys::process::{clap_process_status, CLAP_PROCESS_CONTINUE};
+
+    #[derive(Default)]
+    struct Heard {
+        values: Vec<f64>,
+        failing: bool,
+    }
+
+    unsafe extern "C" fn hear(plugin: *const clap_plugin, process: *const clap_process) -> clap_process_status {
+        let heard = &mut *((*plugin).plugin_data as *mut Heard);
+        if heard.failing {
+            return CLAP_PROCESS_ERROR;
+        }
+        let events = (*process).in_events;
+        let (Some(size), Some(get)) = ((*events).size, (*events).get) else { return CLAP_PROCESS_ERROR };
+        for index in 0..size(events) {
+            heard.values.push((*(get(events, index) as *const clap_event_param_value)).value);
+        }
+        CLAP_PROCESS_CONTINUE
+    }
+
+    fn this_program() -> libloading::Library {
+        #[cfg(unix)]
+        return libloading::os::unix::Library::this().into();
+        #[cfg(windows)]
+        return libloading::os::windows::Library::this().expect("this program is loaded").into();
+    }
+
+    fn effect_on(plugin: &clap_plugin, entry: &clap_plugin_entry) -> Effect {
+        Effect {
+            plugin,
+            host: Box::new(unsafe { std::mem::zeroed() }),
+            left: vec![0.0; 64],
+            right: vec![0.0; 64],
+            side_left: vec![0.0; 64],
+            side_right: vec![0.0; 64],
+            ids: vec![7],
+            ranges: vec![(0.0, 10.0)],
+            steps: vec![0],
+            waiting: Vec::new(),
+            _library: Library { entry, factory: std::ptr::null(), _lib: this_program() },
+        }
+    }
+
+    #[test]
+    fn a_knob_turn_reaches_the_plugin_once() {
+        let mut heard = Heard::default();
+        let entry: clap_plugin_entry = unsafe { std::mem::zeroed() };
+        let mut plugin: clap_plugin = unsafe { std::mem::zeroed() };
+        plugin.plugin_data = &mut heard as *mut Heard as *mut c_void;
+        plugin.process = Some(hear);
+        let mut effect = effect_on(&plugin, &entry);
+        effect.turn(0, 0.5);
+        effect.process(&mut [[0.0; 2]; 200]);
+        effect.process(&mut [[0.0; 2]; 64]);
+        drop(effect);
+        assert_eq!(heard.values, [5.0]);
+    }
+
+    #[test]
+    fn a_knob_turn_waits_for_a_block_the_plugin_accepts() {
+        let mut heard = Heard { failing: true, ..Heard::default() };
+        let entry: clap_plugin_entry = unsafe { std::mem::zeroed() };
+        let mut plugin: clap_plugin = unsafe { std::mem::zeroed() };
+        plugin.plugin_data = &mut heard as *mut Heard as *mut c_void;
+        plugin.process = Some(hear);
+        let mut effect = effect_on(&plugin, &entry);
+        effect.turn(0, 0.5);
+        effect.process(&mut [[0.0; 2]; 64]);
+        assert_eq!(effect.waiting.len(), 1);
+        unsafe { (*(plugin.plugin_data as *mut Heard)).failing = false };
+        effect.process(&mut [[0.0; 2]; 64]);
+        assert!(effect.waiting.is_empty());
+        drop(effect);
+        assert_eq!(heard.values, [5.0]);
     }
 }
