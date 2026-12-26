@@ -30,6 +30,7 @@ struct Descriptor {
 pub struct Port {
     pub index: u32,
     pub audio: bool,
+    pub control: bool,
     pub input: bool,
     pub default: f32,
     pub latency: bool,
@@ -119,12 +120,27 @@ struct Block {
     body: String,
 }
 
+fn without_comment(line: &str) -> &str {
+    let mut closing = None;
+    for (at, letter) in line.char_indices() {
+        match (closing, letter) {
+            (Some(end), _) if letter == end => closing = None,
+            (Some(_), _) => {}
+            (None, '<') => closing = Some('>'),
+            (None, '"') => closing = Some('"'),
+            (None, '#') => return &line[..at],
+            (None, _) => {}
+        }
+    }
+    line
+}
+
 fn blocks_of(text: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut subject = String::new();
     let mut body = String::new();
     for line in text.lines() {
-        let line = line.split('#').next().unwrap_or("").trim_end();
+        let line = without_comment(line).trim_end();
         if line.trim_start().starts_with('@') {
             continue;
         }
@@ -197,6 +213,7 @@ fn ports_in(region: &str) -> Vec<Port> {
             ports.push(Port {
                 index: index as u32,
                 audio: chunk.contains("AudioPort"),
+                control: chunk.contains("ControlPort"),
                 input: chunk.contains("InputPort"),
                 default: number_after(chunk, "lv2:default").unwrap_or(0.0),
                 latency: chunk.contains("lv2:latency") || chunk.contains("reportsLatency"),
@@ -241,10 +258,14 @@ pub struct Effect {
     side_left: Vec<f32>,
     side_right: Vec<f32>,
     controls: Vec<f32>,
+    spares: Vec<Vec<u64>>,
+    mono_out: bool,
     latency_at: Option<usize>,
     side_at: Vec<usize>,
     _library: Library,
 }
+
+const SMALLEST_SPARE: usize = 8192 / std::mem::size_of::<u64>();
 
 unsafe impl Send for Effect {}
 
@@ -286,6 +307,15 @@ impl Effect {
             if handle.is_null() {
                 return Err("the plugin would not start up".into());
             }
+            Self::wired(library, &wanted, descriptor, handle, block)
+        }
+    }
+
+    fn wired(library: Library, wanted: &Described, descriptor: *const Descriptor, handle: *mut c_void, block: usize) -> Result<Self, String> {
+        let ins: Vec<_> = wanted.ports.iter().filter(|port| port.audio && port.input && !port.sidechain).collect();
+        let outs: Vec<_> = wanted.ports.iter().filter(|port| port.audio && !port.input).collect();
+        let spare = SMALLEST_SPARE.max(block.div_ceil(2));
+        unsafe {
             let mut effect = Self {
                 handle,
                 descriptor,
@@ -296,6 +326,8 @@ impl Effect {
                 side_left: vec![0.0; block],
                 side_right: vec![0.0; block],
                 controls: wanted.ports.iter().map(|port| port.default).collect(),
+                spares: wanted.ports.iter().filter(|port| !port.audio && !port.control).map(|_| vec![0; spare]).collect(),
+                mono_out: outs.len() == 1,
                 latency_at: wanted.ports.iter().position(|port| port.latency && !port.audio),
                 side_at: wanted
                     .ports
@@ -307,6 +339,7 @@ impl Effect {
                 _library: library,
             };
             let connect = (*descriptor).connect_port.ok_or("the plugin has no ports to connect")?;
+            let mut spares = effect.spares.iter_mut().map(|spare| spare.as_mut_ptr());
             for (slot, port) in wanted.ports.iter().enumerate() {
                 let data: *mut c_void = if port.audio && port.input && port.sidechain {
                     let which = effect.side_at.iter().position(|other| *other == slot).unwrap_or(0);
@@ -317,8 +350,10 @@ impl Effect {
                 } else if port.audio {
                     let which = outs.iter().position(|other| other.index == port.index).unwrap_or(0);
                     if which == 0 { effect.out_left.as_mut_ptr() as *mut c_void } else { effect.out_right.as_mut_ptr() as *mut c_void }
-                } else {
+                } else if port.control {
                     effect.controls[slot..].as_mut_ptr() as *mut c_void
+                } else {
+                    spares.next().map_or(std::ptr::null_mut(), |spare| spare as *mut c_void)
                 };
                 connect(handle, port.index, data);
             }
@@ -354,9 +389,10 @@ impl Effect {
                 run(self.handle, frames as u32);
             }
         }
+        let right = if self.mono_out { &self.out_left } else { &self.out_right };
         for (i, frame) in audio.iter_mut().take(frames).enumerate() {
             frame[0] = self.out_left[i];
-            frame[1] = self.out_right[i];
+            frame[1] = right[i];
         }
     }
 
@@ -404,6 +440,136 @@ impl Drop for Effect {
             if let Some(gone) = (*self.descriptor).cleanup {
                 gone(self.handle);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    const LOUD: &str = r#"@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/plugins/amp#loud> a lv2:Plugin ; # the loud one
+    lv2:binary <amp#1.so> ;
+    rdfs:seeAlso <amp.ttl> .
+
+<http://example.org/plugins/amp#quiet>
+    a <http://lv2plug.in/ns/lv2core#Plugin> ;
+    lv2:binary <amp.so> .
+"#;
+
+    const DETAIL: &str = "
+<http://example.org/plugins/amp#loud>
+    doap:name \"Loud #1\" ;
+    lv2:port [
+        a lv2:AudioPort , lv2:InputPort ;
+        lv2:index 0 ;
+    ] , [
+        a lv2:AudioPort , lv2:OutputPort ;
+        lv2:index 1 ;
+    ] , [
+        a lv2:ControlPort , lv2:InputPort ;
+        lv2:index 2 ;
+        lv2:default 0.25 ;
+    ] , [
+        a atom:AtomPort , lv2:InputPort ;
+        lv2:index 3 ;
+    ] .
+";
+
+    #[test]
+    fn a_plugin_named_with_a_hash_is_found_whole() {
+        let bundle = std::env::temp_dir().join(format!("loupe-lv2-{}", std::process::id()));
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("manifest.ttl"), LOUD).unwrap();
+        std::fs::write(bundle.join("amp.ttl"), DETAIL).unwrap();
+        let found = plugins_in(&bundle);
+        std::fs::remove_dir_all(&bundle).unwrap();
+        let named: Vec<(&str, &str)> = found.iter().map(|one| (one.uri.as_str(), one.name.as_str())).collect();
+        assert_eq!(named, [("http://example.org/plugins/amp#loud", "Loud #1"), ("http://example.org/plugins/amp#quiet", "amp#quiet")]);
+        assert_eq!(found[0].binary, bundle.join("amp#1.so"));
+        let kinds: Vec<(bool, bool, f32)> = found[0].ports.iter().map(|port| (port.audio, port.control, port.default)).collect();
+        assert_eq!(kinds, [(true, false, 0.0), (true, false, 0.0), (false, true, 0.25), (false, false, 0.0)]);
+    }
+
+    #[test]
+    fn a_comment_is_left_out_but_a_hash_in_a_name_is_not() {
+        assert_eq!(without_comment("a lv2:Plugin ; # note"), "a lv2:Plugin ; ");
+        assert_eq!(without_comment("<http://a#b> \"c # d\" ."), "<http://a#b> \"c # d\" .");
+        assert_eq!(without_comment("# <all> of it"), "");
+    }
+
+    thread_local! {
+        static PORTS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "C" fn connect(_handle: *mut c_void, port: u32, data: *mut c_void) {
+        PORTS.with_borrow_mut(|ports| {
+            assert_eq!(ports.len(), port as usize);
+            ports.push(data as usize);
+        });
+    }
+
+    unsafe extern "C" fn half_as_loud(_handle: *mut c_void, count: u32) {
+        let (from, to) = PORTS.with_borrow(|ports| (ports[0] as *const f32, ports[1] as *mut f32));
+        for at in 0..count as usize {
+            *to.add(at) = *from.add(at) * 0.5;
+        }
+    }
+
+    fn this_program() -> libloading::Library {
+        #[cfg(unix)]
+        return libloading::os::unix::Library::this().into();
+        #[cfg(windows)]
+        return libloading::os::windows::Library::this().expect("this program is loaded").into();
+    }
+
+    fn port(index: u32, audio: bool, control: bool, input: bool) -> Port {
+        Port { index, audio, control, input, default: 0.0, latency: false, sidechain: false }
+    }
+
+    fn wired_to(descriptor: &Descriptor, ports: Vec<Port>, block: usize) -> Effect {
+        let wanted = Described { uri: String::new(), name: String::new(), binary: PathBuf::new(), ports };
+        let library = Library { lib: this_program(), bundle: PathBuf::new(), described: Vec::new() };
+        Effect::wired(library, &wanted, descriptor, std::ptr::null_mut(), block).unwrap()
+    }
+
+    fn fake() -> Descriptor {
+        Descriptor {
+            uri: std::ptr::null(),
+            instantiate: None,
+            connect_port: Some(connect),
+            activate: None,
+            run: Some(half_as_loud),
+            deactivate: None,
+            cleanup: None,
+            extension_data: None,
+        }
+    }
+
+    #[test]
+    fn a_plugin_with_one_output_is_heard_on_both_sides() {
+        let descriptor = fake();
+        let mut effect = wired_to(&descriptor, vec![port(0, true, false, true), port(1, true, false, false)], 64);
+        let mut audio = [[0.5, 0.5]; 100];
+        effect.process(&mut audio);
+        assert_eq!(audio, [[0.25, 0.25]; 100]);
+    }
+
+    #[test]
+    fn ports_loupe_does_not_know_get_room_of_their_own() {
+        let descriptor = fake();
+        let ports = vec![port(0, true, false, true), port(1, true, false, false), port(2, false, true, true), port(3, false, false, true), port(4, false, false, false)];
+        let block = 4_096;
+        let effect = wired_to(&descriptor, ports, block);
+        let given = PORTS.with_borrow(|ports| ports.clone());
+        assert_eq!(given[2], effect.controls[2..].as_ptr() as usize);
+        assert_eq!(given[3..], [effect.spares[0].as_ptr() as usize, effect.spares[1].as_ptr() as usize]);
+        for spare in &effect.spares {
+            assert!(std::mem::size_of_val(&spare[..]) >= block * std::mem::size_of::<f32>());
         }
     }
 }
