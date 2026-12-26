@@ -252,12 +252,12 @@ impl SavedProject {
         for fx in &self.master_fx {
             let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
             out.push_str(&format!("masterfxpath {}\n", fx.path.display()));
-            out.push_str(&format!("masterfx index={} bypass={} mix={} state={state} name={}\n", fx.index, fx.bypassed as u8, fx.mix, fx.name));
+            out.push_str(&format!("masterfx index={} bypass={} mix={} state={state} name={}\n", fx.index, fx.bypassed as u8, fx.mix, on_one_line(&fx.name)));
         }
         for fx in &self.monitor_fx {
             let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
             out.push_str(&format!("monitorfxpath {}\n", fx.path.display()));
-            out.push_str(&format!("monitorfx index={} bypass={} mix={} state={state} name={}\n", fx.index, fx.bypassed as u8, fx.mix, fx.name));
+            out.push_str(&format!("monitorfx index={} bypass={} mix={} state={state} name={}\n", fx.index, fx.bypassed as u8, fx.mix, on_one_line(&fx.name)));
         }
         for track in &self.tracks {
             let colour = track.colour.map_or("-".to_string(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
@@ -266,7 +266,7 @@ impl SavedProject {
             let sample = track.sample.map_or("-".to_string(), |s| s.to_string());
             out.push_str(&format!(
                 "track gain={} muted={} pan={} solo={} keys={} colour={colour} height={height} parent={parent} collapsed={} hidden={} instrument={} sample={sample} print={} takesopen={} input={} fxon={} meter={} name={}\n",
-                track.gain, track.muted as u8, track.pan, track.solo as u8, track.records_notes as u8, track.collapsed as u8, track.hidden as u8, instrument_text(&track.instrument), track.print_takes as u8, track.takes_open as u8, track.input.text(), track.fx_on as u8, track.meter.key(), track.name
+                track.gain, track.muted as u8, track.pan, track.solo as u8, track.records_notes as u8, track.collapsed as u8, track.hidden as u8, instrument_text(&track.instrument), track.print_takes as u8, track.takes_open as u8, track.input.text(), track.fx_on as u8, track.meter.key(), on_one_line(&track.name)
             ));
             for (to, gain, pre, side) in &track.sends {
                 out.push_str(&format!("send to={to} gain={gain} pre={} side={}\n", *pre as u8, *side as u8));
@@ -276,7 +276,7 @@ impl SavedProject {
                 let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
                 out.push_str(&format!(
                     "fx index={} bypass={} rec={} mix={} state={state} name={}\n",
-                    fx.index, fx.bypassed as u8, fx.record as u8, fx.mix, fx.name
+                    fx.index, fx.bypassed as u8, fx.record as u8, fx.mix, on_one_line(&fx.name)
                 ));
             }
             for clip in &track.clips {
@@ -300,10 +300,10 @@ impl SavedProject {
                         Some(lane) => format!(" lane={lane} laneon={} lanemuted={}", clip.lane_on as u8, clip.muted as u8),
                         None => String::new(),
                     },
-                    clip.notes.as_ref().map_or(String::new(), |(name, _)| format!(" name={name}"))
+                    clip.notes.as_ref().map_or(String::new(), |(name, _)| format!(" name={}", on_one_line(name)))
                 ));
                 if let Some(called) = &clip.called {
-                    out.push_str(&format!("clipname {called}\n"));
+                    out.push_str(&format!("clipname {}\n", on_one_line(called)));
                 }
                 for note in clip.notes.iter().flat_map(|(_, notes)| notes) {
                     out.push_str(&format!("note key={} start={} len={} velocity={}\n", note.key, note.start, note.len, note.velocity));
@@ -311,7 +311,7 @@ impl SavedProject {
                 for fx in &clip.fx {
                     out.push_str(&format!("clipfxpath {}\n", fx.path.display()));
                     let state = if fx.state.is_empty() { "-".to_string() } else { hex_of(&fx.state) };
-                    out.push_str(&format!("clipfx index={} bypass={} mix={} state={state} name={}\n", fx.index, fx.bypassed as u8, fx.mix, fx.name));
+                    out.push_str(&format!("clipfx index={} bypass={} mix={} state={state} name={}\n", fx.index, fx.bypassed as u8, fx.mix, on_one_line(&fx.name)));
                 }
             }
         }
@@ -700,6 +700,10 @@ impl SavedProject {
     }
 }
 
+fn on_one_line(name: &str) -> String {
+    name.replace(['\n', '\r'], " ")
+}
+
 fn instrument_text(instrument: &Instrument) -> String {
     match instrument {
         Instrument::Drums => "drums".to_string(),
@@ -872,6 +876,32 @@ mod tests {
         assert_eq!(reopened.tracks[0].colour, Some([12, 200, 255]));
         assert_eq!(heights.len(), 1);
         assert_eq!(heights[0].1, 120.0);
+    }
+
+    #[test]
+    fn a_name_with_a_line_break_does_not_stop_the_song_opening() {
+        let broken = "Lead\nrate none\r\nwidget 3";
+        let mut original = song();
+        let track = original.tracks[0].id;
+        let clip = original.tracks[0].clips[0].id;
+        let fx = crate::model::Fx { path: "eq.vst3".into(), index: 0, name: broken.into(), bypassed: false, state: Vec::new(), record: false, mix: 1.0 };
+        original.apply(Command::RenameTrack { track, name: broken.into() }).unwrap();
+        original.apply(Command::RenameClip { clip, name: Some(broken.into()) }).unwrap();
+        original.apply(Command::AddFx { track, fx: fx.clone() }).unwrap();
+        original.apply(Command::AddClipFx { clip, fx: fx.clone() }).unwrap();
+        original.apply(Command::AddMasterFx(fx.clone())).unwrap();
+        original.apply(Command::AddMonitorFx(fx)).unwrap();
+        original.apply(Command::AddNotesClip { track, name: broken.into(), start: 0, len: 10, notes: Vec::new() }).unwrap();
+        let saved = SavedProject::parse(&SavedProject::capture(&original, |_| None).to_text()).unwrap();
+        let flat = "Lead rate none  widget 3";
+        assert!(saved.skipped.is_empty(), "{:?}", saved.skipped);
+        assert_eq!(saved.rate, 48_000);
+        assert_eq!(saved.tracks[0].name, flat);
+        assert_eq!(saved.tracks[0].clips[0].called.as_deref(), Some(flat));
+        assert_eq!(saved.tracks[0].clips[2].notes.as_ref().map(|(name, _)| name.as_str()), Some(flat));
+        for fx in [&saved.tracks[0].fx, &saved.tracks[0].clips[0].fx, &saved.master_fx, &saved.monitor_fx] {
+            assert_eq!(fx[0].name, flat);
+        }
     }
 
     #[test]
