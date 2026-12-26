@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use crate::instrument::{Instrument, Note};
@@ -983,6 +984,7 @@ impl Project {
                     return Err(CommandError::InvalidValue);
                 }
                 chain.remove(slot);
+                self.move_automation(FxChain::Clip(clip), after_removing(slot));
                 Ok(Outcome::Done)
             }
             Command::MoveClipFx { clip, slot, to } => {
@@ -993,6 +995,7 @@ impl Project {
                 }
                 let moved = chain.remove(slot);
                 chain.insert(to, moved);
+                self.move_automation(FxChain::Clip(clip), after_moving(slot, to));
                 Ok(Outcome::Done)
             }
             Command::BypassClipFx { clip, slot, bypassed } => {
@@ -1024,6 +1027,7 @@ impl Project {
                     return Err(CommandError::InvalidValue);
                 }
                 self.tracks[t].fx.remove(slot);
+                self.move_automation(FxChain::Track(track), after_removing(slot));
                 Ok(Outcome::Done)
             }
             Command::MoveFx { track, slot, to } => {
@@ -1034,6 +1038,7 @@ impl Project {
                 }
                 let moved = chain.remove(slot);
                 chain.insert(to, moved);
+                self.move_automation(FxChain::Track(track), after_moving(slot, to));
                 Ok(Outcome::Done)
             }
             Command::BypassFx { track, slot, bypassed } => {
@@ -1085,6 +1090,7 @@ impl Project {
                     return Err(CommandError::InvalidValue);
                 }
                 self.master_fx.remove(slot);
+                self.move_automation(FxChain::Master, after_removing(slot));
                 Ok(Outcome::Done)
             }
             Command::MoveMasterFx { slot, to } => {
@@ -1093,6 +1099,7 @@ impl Project {
                 }
                 let moved = self.master_fx.remove(slot);
                 self.master_fx.insert(to, moved);
+                self.move_automation(FxChain::Master, after_moving(slot, to));
                 Ok(Outcome::Done)
             }
             Command::BypassMasterFx { slot, bypassed } => {
@@ -1169,6 +1176,19 @@ impl Project {
                 Ok(Outcome::Done)
             }
         }
+    }
+
+    fn move_automation(&mut self, chain: FxChain, new_slot: impl Fn(usize) -> Option<usize>) {
+        self.envelopes.retain_mut(|shape| {
+            let Some(slot) = chain.slot_of(&mut shape.target) else { return true };
+            match new_slot(*slot) {
+                Some(moved) => {
+                    *slot = moved;
+                    true
+                }
+                None => false,
+            }
+        });
     }
 
     fn keep(&mut self, source: &Arc<Source>) {
@@ -1303,6 +1323,51 @@ impl Project {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FxChain {
+    Track(TrackId),
+    Clip(ClipId),
+    Master,
+}
+
+impl FxChain {
+    fn slot_of(self, target: &mut crate::envelope::Target) -> Option<&mut usize> {
+        use crate::envelope::Target;
+        let on_this_chain = match (self, *target) {
+            (FxChain::Track(on), Target::TrackFx { track, .. }) => track == on,
+            (FxChain::Clip(on), Target::ClipFx { clip, .. }) => clip == on,
+            (FxChain::Master, Target::MasterFx { .. }) => true,
+            _ => false,
+        };
+        match target {
+            Target::TrackFx { slot, .. } | Target::ClipFx { slot, .. } | Target::MasterFx { slot, .. } if on_this_chain => Some(slot),
+            _ => None,
+        }
+    }
+}
+
+fn after_removing(gone: usize) -> impl Fn(usize) -> Option<usize> {
+    move |slot| match slot.cmp(&gone) {
+        Ordering::Less => Some(slot),
+        Ordering::Equal => None,
+        Ordering::Greater => Some(slot - 1),
+    }
+}
+
+fn after_moving(from: usize, to: usize) -> impl Fn(usize) -> Option<usize> {
+    move |slot| {
+        Some(if slot == from {
+            to
+        } else if from < slot && slot <= to {
+            slot - 1
+        } else if to <= slot && slot < from {
+            slot + 1
+        } else {
+            slot
+        })
+    }
+}
+
 fn tidy(mut notes: Vec<Note>) -> Vec<Note> {
     notes.retain(|note| note.len > 0 && note.key <= crate::instrument::HIGHEST_KEY && note.velocity.is_finite());
     for note in &mut notes {
@@ -1334,6 +1399,65 @@ mod tests {
             panic!("no clip")
         };
         (p, track, clip)
+    }
+
+    fn plugin(name: &str) -> Fx {
+        Fx { path: name.into(), index: 0, name: name.into(), bypassed: false, state: Vec::new(), record: false, mix: 1.0 }
+    }
+
+    fn automated_slots(project: &Project) -> Vec<(usize, usize)> {
+        use crate::envelope::Target;
+        let slot_and_knob = |target| match target {
+            Target::TrackFx { slot, knob, .. } | Target::ClipFx { slot, knob, .. } | Target::MasterFx { slot, knob } => (slot, knob),
+            other => panic!("{other:?} is not a plugin knob"),
+        };
+        project.envelopes.iter().map(|shape| slot_and_knob(shape.target)).collect()
+    }
+
+    #[test]
+    fn automation_follows_its_plugin_when_a_chain_is_reordered() {
+        use crate::envelope::Target;
+        let (mut p, track, clip) = project_with_clip(1_000);
+        for name in ["eq", "comp", "verb"] {
+            p.apply(Command::AddFx { track, fx: plugin(name) }).unwrap();
+            p.apply(Command::AddClipFx { clip, fx: plugin(name) }).unwrap();
+            p.apply(Command::AddMasterFx(plugin(name))).unwrap();
+        }
+        type Knob = Box<dyn Fn(usize, usize) -> Target>;
+        type Move = Box<dyn Fn(usize, usize) -> Command>;
+        type Remove = Box<dyn Fn(usize) -> Command>;
+        let chains: [(Knob, Move, Remove); 3] = [
+            (Box::new(move |slot, knob| Target::TrackFx { track, slot, knob }), Box::new(move |slot, to| Command::MoveFx { track, slot, to }), Box::new(move |slot| Command::RemoveFx { track, slot })),
+            (Box::new(move |slot, knob| Target::ClipFx { clip, slot, knob }), Box::new(move |slot, to| Command::MoveClipFx { clip, slot, to }), Box::new(move |slot| Command::RemoveClipFx { clip, slot })),
+            (Box::new(|slot, knob| Target::MasterFx { slot, knob }), Box::new(|slot, to| Command::MoveMasterFx { slot, to }), Box::new(Command::RemoveMasterFx)),
+        ];
+        for (knob, moved, removed) in chains {
+            let mut p = p.clone();
+            for slot in 0..3 {
+                p.apply(Command::AddEnvelope { target: knob(slot, 10 + slot) }).unwrap();
+            }
+            p.apply(moved(0, 2)).unwrap();
+            assert_eq!(automated_slots(&p), [(2, 10), (0, 11), (1, 12)]);
+            p.apply(moved(2, 0)).unwrap();
+            assert_eq!(automated_slots(&p), [(0, 10), (1, 11), (2, 12)]);
+            p.apply(removed(1)).unwrap();
+            assert_eq!(automated_slots(&p), [(0, 10), (1, 12)]);
+        }
+    }
+
+    #[test]
+    fn reordering_one_chain_leaves_the_automation_of_others_alone() {
+        use crate::envelope::Target;
+        let (mut p, track, _) = project_with_clip(1_000);
+        let Ok(Outcome::Track(other)) = p.apply(Command::AddTrack { name: "Keys".into() }) else { panic!("no track") };
+        for name in ["eq", "comp"] {
+            p.apply(Command::AddFx { track, fx: plugin(name) }).unwrap();
+            p.apply(Command::AddFx { track: other, fx: plugin(name) }).unwrap();
+        }
+        p.apply(Command::AddEnvelope { target: Target::TrackFx { track: other, slot: 1, knob: 4 } }).unwrap();
+        p.apply(Command::MoveFx { track, slot: 0, to: 1 }).unwrap();
+        p.apply(Command::RemoveFx { track, slot: 1 }).unwrap();
+        assert_eq!(automated_slots(&p), [(1, 4)]);
     }
 
     #[test]
