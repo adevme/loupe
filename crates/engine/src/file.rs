@@ -193,15 +193,7 @@ impl SavedProject {
                     fx: track
                         .fx
                         .iter()
-                        .map(|fx| SavedFx {
-                            mix: fx.mix,
-                            path: fx.path.clone(),
-                            index: fx.index,
-                            name: fx.name.clone(),
-                            bypassed: fx.bypassed,
-                            state: fx.state.clone(),
-                            record: fx.record,
-                        })
+                        .map(kept_fx)
                         .collect(),
                     clips: track
                         .clips
@@ -227,15 +219,7 @@ impl SavedProject {
                             fx: clip
                                 .fx
                                 .iter()
-                                .map(|fx| SavedFx {
-                                    mix: fx.mix,
-                                    path: fx.path.clone(),
-                                    index: fx.index,
-                                    name: fx.name.clone(),
-                                    bypassed: fx.bypassed,
-                                    state: fx.state.clone(),
-                                    record: fx.record,
-                                })
+                                .map(kept_fx)
                                 .collect(),
                         })
                         .collect(),
@@ -606,16 +590,7 @@ impl SavedProject {
                     let _ = project.apply(Command::SetClipFade { clip: id, edge, fade });
                 }
                 for fx in &clip.fx {
-                    let added = crate::model::Fx {
-                        mix: fx.mix,
-                        path: fx.path.clone(),
-                        index: fx.index,
-                        name: fx.name.clone(),
-                        bypassed: fx.bypassed,
-                        state: fx.state.clone(),
-                        record: fx.record,
-                    };
-                    let _ = project.apply(Command::AddClipFx { clip: id, fx: added });
+                    let _ = project.apply(Command::AddClipFx { clip: id, fx: live_fx(fx) });
                 }
             }
         }
@@ -648,16 +623,7 @@ impl SavedProject {
                 }
             }
             for fx in &saved.fx {
-                let added = crate::model::Fx {
-                    mix: fx.mix,
-                    path: fx.path.clone(),
-                    index: fx.index,
-                    name: fx.name.clone(),
-                    bypassed: fx.bypassed,
-                    state: fx.state.clone(),
-                    record: fx.record,
-                };
-                let _ = project.apply(Command::AddFx { track: *track, fx: added });
+                let _ = project.apply(Command::AddFx { track: *track, fx: live_fx(fx) });
             }
         }
         for shape in &self.envelopes {
